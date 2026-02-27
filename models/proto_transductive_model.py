@@ -223,15 +223,27 @@ def create_proto_episodes(
             idx = class_indices[cls]
             needed = k_shot + n_query
 
-            if len(idx) < needed:
-                # Not enough samples for this class — skip episode
+            if len(idx) < k_shot:
+                # Cannot even fill the support set — skip episode entirely
                 skipped += 1
                 valid = False
                 break
 
-            perm    = idx[torch.randperm(len(idx))]
-            s_idx   = perm[:k_shot]
-            q_idx   = perm[k_shot:k_shot + n_query]
+            if len(idx) < needed:
+                # Minority class: sample with replacement so it can participate
+                # (e.g. Worms has 7 sequences but needs 20 — over-sample).
+                # Support set is sampled without replacement (no duplicates in support);
+                # query set is filled with replacement from the same pool.
+                perm   = idx[torch.randperm(len(idx))]
+                s_idx  = perm[:k_shot]
+                # Fill query by repeating the index pool as needed
+                repeats = (n_query // len(idx)) + 1
+                q_pool  = idx.repeat(repeats)
+                q_idx   = q_pool[:n_query]
+            else:
+                perm   = idx[torch.randperm(len(idx))]
+                s_idx  = perm[:k_shot]
+                q_idx  = perm[k_shot:k_shot + n_query]
 
             support_x_parts.append(data_x[s_idx])
             support_y_parts.append(data_y[s_idx])
