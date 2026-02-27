@@ -76,8 +76,20 @@ class ProtoConfig:
     trans_iterations:        int   = 10
     # Minimum softmax confidence to include a test sample in prototype update
     trans_confidence_thresh: float = 0.75
-    # Maximum softmax confidence below which a sample is declared zero-day
-    zero_day_thresh:         float = 0.50
+    # Maximum softmax confidence below which a sample is declared zero-day.
+    # Used only when calibrate_thresh=False.
+    # NOTE: with 9-class inference this should be ~0.15-0.20, NOT 0.50
+    #       (0.50 was calibrated for 5-way training; with 9 classes at inference
+    #       the softmax max is much lower for the same geometric separation).
+    zero_day_thresh:         float = 0.20
+
+    # ── Threshold Calibration ─────────────────────────────────────────────────
+    # Auto-calibrate τ from labeled training data so that ≤ calibrate_target_fpr
+    # fraction of known-class samples are flagged as zero-day.
+    # This makes τ model-agnostic and robust to n_way/n_class mismatches.
+    calibrate_thresh:     bool  = True
+    calibrate_target_fpr: float = 0.05   # ≤ 5% false alarm on known-class train data
+    calibrate_max_samples:int   = 5000   # cap for speed
 
     # ── Support Set at Inference ──────────────────────────────────────────────
     # How many labeled examples per class to build inference prototypes

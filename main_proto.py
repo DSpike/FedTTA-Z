@@ -9,8 +9,9 @@ Pipeline:
   2. Split into non-IID client shards (Dirichlet)
   3. Federated training (FedProto rounds)
   4. Build inference support set from test data (k-shot per known class)
-  5. Transductive inference + zero-day detection
-  6. Evaluate and report
+  5. Auto-calibrate zero-day threshold τ from labeled training data
+  6. Transductive inference + zero-day detection
+  7. Evaluate and report
 """
 
 import logging
@@ -246,6 +247,102 @@ def build_support_set(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# THRESHOLD CALIBRATION
+# ─────────────────────────────────────────────────────────────────────────────
+
+@torch.no_grad()
+def calibrate_thresholds(
+    shards:       list,
+    support_x:    torch.Tensor,
+    support_y:    torch.Tensor,
+    encoder:      ProtoEncoder,
+    target_fpr:   float = 0.05,
+    max_samples:  int   = 5000,
+    seed:         int   = 42,
+):
+    """
+    Calibrate BOTH zero-day threshold (τ_zd) and transductive confidence
+    threshold (τ_conf) from labeled training data, evaluated against
+    support-set prototypes.
+
+    Why calibrate both?
+      τ_zd  — max softmax confidence below which a test sample is declared
+               zero-day.  With N=9 inference classes, softmax max is much
+               lower than with 5-way training → a fixed 0.50 flags ~44% of
+               ALL samples as zero-day.
+      τ_conf — minimum confidence to include a test sample in transductive
+               prototype updates.  With 9-class softmax, a fixed 0.75 means
+               almost NOTHING gets included → transduction never happens.
+
+    Calibration strategy:
+      1. Pool training shards (known classes only), subsample for speed.
+      2. Build initial prototypes from support_x/support_y (same as inference).
+      3. Compute max-softmax confidence for each training sample.
+      4. τ_zd   = target_fpr-th percentile  (≤ target_fpr known samples flagged)
+         τ_conf = 65th percentile           (top 35% most confident samples
+                                             included in prototype updates)
+
+    Returns:
+        tau_zd   : float  — zero-day threshold
+        tau_conf : float  — transductive confidence threshold
+        percentiles : dict — confidence distribution statistics
+    """
+    encoder.eval()
+    device = next(encoder.parameters()).device
+
+    # Pool training data (all known classes, no zero-day by construction)
+    all_x = torch.cat([s[0] for s in shards], dim=0)
+
+    if len(all_x) > max_samples:
+        torch.manual_seed(seed)
+        idx   = torch.randperm(len(all_x))[:max_samples]
+        all_x = all_x[idx]
+
+    # Support-set prototypes (same as will be used at inference time)
+    support_emb = encoder(support_x.to(device))
+    protos, _   = compute_prototypes(support_emb, support_y.to(device))
+
+    # Confidence of each training sample against support-set prototypes
+    conf_list = []
+    for i in range(0, len(all_x), 512):
+        emb = encoder(all_x[i:i + 512].to(device))
+        d   = torch.cdist(emb, protos) ** 2
+        p   = F.softmax(-d, dim=1)
+        conf_list.append(p.max(dim=1).values.cpu())
+    conf = torch.cat(conf_list)
+
+    tau_zd   = float(torch.quantile(conf, target_fpr).item())
+    tau_conf = float(torch.quantile(conf, 0.65).item())   # top-35% included
+
+    percentiles = {
+        'p05':  float(torch.quantile(conf, 0.05).item()),
+        'p25':  float(torch.quantile(conf, 0.25).item()),
+        'p50':  float(torch.quantile(conf, 0.50).item()),
+        'p65':  float(torch.quantile(conf, 0.65).item()),
+        'p75':  float(torch.quantile(conf, 0.75).item()),
+        'p95':  float(torch.quantile(conf, 0.95).item()),
+        'mean': float(conf.mean().item()),
+    }
+
+    logger.info(f"  Known-class confidence distribution (N={len(conf)}):")
+    logger.info(
+        f"    p05={percentiles['p05']:.4f}  p25={percentiles['p25']:.4f}  "
+        f"p50={percentiles['p50']:.4f}  p75={percentiles['p75']:.4f}  "
+        f"p95={percentiles['p95']:.4f}  mean={percentiles['mean']:.4f}"
+    )
+    logger.info(
+        f"  τ_zd   = {tau_zd:.4f}  "
+        f"(≤{target_fpr:.0%} of training samples flagged as zero-day)"
+    )
+    logger.info(
+        f"  τ_conf = {tau_conf:.4f}  "
+        f"(top-35% most confident training samples included in proto updates)"
+    )
+
+    return tau_zd, tau_conf, percentiles
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # EVALUATION
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -418,7 +515,7 @@ def main():
                 f"{sorted(global_protos.keys())}")
 
     # ── 4. Build inference support set ───────────────────────────────────────
-    logger.info(f"\n[4/5] Building {cfg.inference_k_shot}-shot support set "
+    logger.info(f"\n[4/6] Building {cfg.inference_k_shot}-shot support set "
                 f"from test data ...")
     support_x, support_y, query_x, query_y, query_idx = build_support_set(
         X_test, y_test,
@@ -427,11 +524,42 @@ def main():
         seed         = cfg.seed,
     )
 
-    # ── 5. Transductive inference ─────────────────────────────────────────────
-    logger.info(f"\n[5/5] Transductive inference "
+    # ── 5. Calibrate thresholds ───────────────────────────────────────────────
+    calib_percentiles = None
+    if cfg.calibrate_thresh:
+        logger.info(
+            f"\n[5/6] Calibrating thresholds τ_zd and τ_conf "
+            f"(target_fpr={cfg.calibrate_target_fpr:.0%}, "
+            f"max_calib_samples={cfg.calibrate_max_samples}) ..."
+        )
+        zero_day_thresh, trans_conf_thresh, calib_percentiles = calibrate_thresholds(
+            shards      = shards,
+            support_x   = support_x,
+            support_y   = support_y,
+            encoder     = encoder,
+            target_fpr  = cfg.calibrate_target_fpr,
+            max_samples = cfg.calibrate_max_samples,
+            seed        = cfg.seed,
+        )
+        logger.info(
+            f"  Calibrated τ_zd={zero_day_thresh:.4f}  "
+            f"τ_conf={trans_conf_thresh:.4f}  "
+            f"(config defaults: τ_zd={cfg.zero_day_thresh:.4f}  "
+            f"τ_conf={cfg.trans_confidence_thresh:.4f})"
+        )
+    else:
+        zero_day_thresh    = cfg.zero_day_thresh
+        trans_conf_thresh  = cfg.trans_confidence_thresh
+        logger.info(
+            f"\n[5/6] Using fixed thresholds: "
+            f"τ_zd={zero_day_thresh}  τ_conf={trans_conf_thresh}"
+        )
+
+    # ── 6. Transductive inference ─────────────────────────────────────────────
+    logger.info(f"\n[6/6] Transductive inference "
                 f"(T={cfg.trans_iterations} iterations, "
-                f"conf_thresh={cfg.trans_confidence_thresh}, "
-                f"zero_day_thresh={cfg.zero_day_thresh}) ...")
+                f"τ_conf={trans_conf_thresh:.4f}, "
+                f"τ_zd={zero_day_thresh:.4f}) ...")
 
     preds, confidences, zero_day_mask = transductive_inference(
         support_x         = support_x,
@@ -439,8 +567,8 @@ def main():
         test_x            = query_x,
         encoder           = encoder,
         n_iterations      = cfg.trans_iterations,
-        confidence_thresh = cfg.trans_confidence_thresh,
-        zero_day_thresh   = cfg.zero_day_thresh,
+        confidence_thresh = trans_conf_thresh,
+        zero_day_thresh   = zero_day_thresh,
     )
 
     # ── Evaluate ──────────────────────────────────────────────────────────────
@@ -466,9 +594,14 @@ def main():
                 'meta_epochs': cfg.meta_epochs, 'dirichlet_alpha': cfg.dirichlet_alpha,
                 'zero_day_attack': cfg.zero_day_attack,
                 'trans_iterations': cfg.trans_iterations,
-                'zero_day_thresh': cfg.zero_day_thresh,
+                'tau_zd_used':   zero_day_thresh,
+                'tau_conf_used': trans_conf_thresh,
+                'tau_zd_config':   cfg.zero_day_thresh,
+                'tau_conf_config': cfg.trans_confidence_thresh,
+                'calibrated': cfg.calibrate_thresh,
                 'input_dim': input_dim,
             },
+            'calib_confidence_percentiles': calib_percentiles,
             'results': results,
             'history': history,
         }, f, indent=2)
