@@ -92,8 +92,13 @@ class ProtoConfig:
     calibrate_max_samples:int   = 5000   # cap for speed
 
     # ── Support Set at Inference ──────────────────────────────────────────────
-    # How many labeled examples per class to build inference prototypes
-    inference_k_shot: int = 5
+    # How many labeled examples per class to build inference prototypes.
+    # 5-shot causes a BIMODAL confidence distribution: minority classes
+    # (Shellcode/Worms/Backdoor) get poor prototypes → 25% of known samples
+    # land in a "low confidence" cluster [0.11-0.22], making them
+    # indistinguishable from zero-day.  20-shot gives better prototypes →
+    # unimodal known-class distribution above 0.45 → cleaner ZD separation.
+    inference_k_shot: int = 20
 
     # ── Misc ──────────────────────────────────────────────────────────────────
     seed:   int = 42
