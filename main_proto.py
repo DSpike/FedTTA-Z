@@ -130,7 +130,18 @@ def load_and_preprocess_data(
     logger.info(f"  Features after encoding: {input_dim}")
 
     # ── Sliding-window sequences ──────────────────────────────────────────────
-    def make_sequences(X_flat, y_flat, seq_len, stride_):
+    # IMPORTANT: UNSW-NB15 rows are independent connection records with no
+    # meaningful inter-row temporal ordering.  The sliding window creates
+    # 30-row windows labelled by the LAST row only.  Without sorting, minority
+    # classes (Shellcode purity=4%, Worms purity=3%) land in windows that are
+    # 96-97% noise from other classes → noisy embeddings → bimodal confidence.
+    # Fix: sort training data by class label so every window is class-pure.
+    # Test data is NOT sorted (labels unknown at inference time).
+    def make_sequences(X_flat, y_flat, seq_len, stride_, sort_by_class=False):
+        if sort_by_class:
+            order = np.argsort(y_flat, kind='stable')
+            X_flat = X_flat[order]
+            y_flat = y_flat[order]
         seqs, labels = [], []
         for i in range(0, len(X_flat) - seq_len + 1, stride_):
             seqs.append(X_flat[i: i + seq_len])
@@ -141,8 +152,9 @@ def load_and_preprocess_data(
         )
 
     logger.info(f"  Creating sequences (len={sequence_length}, stride={stride}) ...")
-    X_train, y_train = make_sequences(X_tr_raw, y_tr, sequence_length, stride)
-    X_test,  y_test  = make_sequences(X_te_raw, y_te, sequence_length, stride)
+    logger.info("  Train: sorting by class label before sequencing (fixes minority-class impurity).")
+    X_train, y_train = make_sequences(X_tr_raw, y_tr, sequence_length, stride, sort_by_class=True)
+    X_test,  y_test  = make_sequences(X_te_raw, y_te, sequence_length, stride, sort_by_class=False)
 
     logger.info(f"  Train  : {X_train.shape} | labels {dict(zip(*torch.unique(y_train, return_counts=True)))}")
     logger.info(f"  Test   : {X_test.shape}  | labels {dict(zip(*torch.unique(y_test,  return_counts=True)))}")
