@@ -75,9 +75,21 @@ class FedProtoClient:
         model  = self.model
         device = self.device
 
-        # Move local data to device
-        data_x = self.data_x.to(device)
-        data_y = self.data_y.to(device)
+        # ── AMP setup ─────────────────────────────────────────────────────────
+        # BF16 on CUDA: no GradScaler needed (BF16 has the same exponent range
+        # as FP32 — no gradient underflow).  Tensor Core throughput ≈ 2× FP32.
+        use_amp   = cfg.use_amp and device.type == 'cuda'
+        amp_dtype = (torch.bfloat16
+                     if (use_amp and torch.cuda.is_bf16_supported())
+                     else torch.float16)
+        amp_ctx   = lambda: torch.autocast(
+            device_type='cuda', dtype=amp_dtype, enabled=use_amp
+        )
+
+        # Move local data to device (non_blocking allows CPU→GPU transfer to
+        # overlap with other work)
+        data_x = self.data_x.to(device, non_blocking=True)
+        data_y = self.data_y.to(device, non_blocking=True)
 
         optimizer = optim.Adam(
             model.parameters(),
@@ -125,20 +137,28 @@ class FedProtoClient:
                 seed          = cfg.seed + self.client_id + epoch,
             )
 
+            # Pre-transfer all episode tensors to GPU in one pass (avoids
+            # per-episode PCIe round-trips inside the hot training loop)
+            episodes_gpu = [
+                {k: v.to(device, non_blocking=True) for k, v in ep.items()}
+                for ep in episodes
+            ]
+
             epoch_loss, epoch_acc = 0.0, 0.0
-            for ep in episodes:
-                sx = ep['support_x'].to(device)
-                sy = ep['support_y'].to(device)
-                qx = ep['query_x'].to(device)
-                qy = ep['query_y'].to(device)
+            for ep in episodes_gpu:
+                sx = ep['support_x']   # already on device
+                sy = ep['support_y']
+                qx = ep['query_x']
+                qy = ep['query_y']
 
-                optimizer.zero_grad()
+                optimizer.zero_grad(set_to_none=True)   # faster than zero_grad()
 
-                # Encode support and query
-                s_emb = model(sx)
-                q_emb = model(qx)
+                # Forward in BF16 via AMP; backward accumulates in FP32
+                with amp_ctx():
+                    s_emb = model(sx)
+                    q_emb = model(qx)
+                    loss, acc = prototypical_loss(s_emb, sy, q_emb, qy)
 
-                loss, acc = prototypical_loss(s_emb, sy, q_emb, qy)
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
                 optimizer.step()
@@ -148,7 +168,7 @@ class FedProtoClient:
 
             scheduler.step()
 
-            n = len(episodes) or 1
+            n = len(episodes_gpu) or 1
             avg_loss = epoch_loss / n
             avg_acc  = epoch_acc  / n
             total_loss += avg_loss
@@ -168,8 +188,8 @@ class FedProtoClient:
 
         # ── Compute local prototypes (no gradient) ────────────────────────
         model.eval()
-        with torch.no_grad():
-            all_emb = model(data_x)           # (N, D)
+        with torch.no_grad(), amp_ctx():
+            all_emb = model(data_x).float()   # (N, D) — cast to FP32 for stable mean
 
         local_prototypes: Dict[int, torch.Tensor] = {}
         class_counts:     Dict[int, int]           = {}

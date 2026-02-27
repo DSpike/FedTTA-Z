@@ -320,15 +320,20 @@ def transductive_inference(
         zero_day_mask  : (N_t,)  — boolean True where zero-day detected
     """
     encoder.eval()
-    device = next(encoder.parameters()).device
+    device    = next(encoder.parameters()).device
+    use_amp   = device.type == 'cuda'
+    amp_dtype = (torch.bfloat16
+                 if (use_amp and torch.cuda.is_bf16_supported())
+                 else torch.float16)
 
-    support_x = support_x.to(device)
-    support_y = support_y.to(device)
-    test_x    = test_x.to(device)
+    support_x = support_x.to(device, non_blocking=True)
+    support_y = support_y.to(device, non_blocking=True)
+    test_x    = test_x.to(device, non_blocking=True)
 
     with torch.no_grad():
-        support_emb = encoder(support_x)   # (N_s, D)
-        test_emb    = encoder(test_x)      # (N_t, D)
+        with torch.autocast(device_type='cuda', dtype=amp_dtype, enabled=use_amp):
+            support_emb = encoder(support_x).float()   # (N_s, D) — FP32 for distances
+            test_emb    = encoder(test_x).float()      # (N_t, D)
 
         # ── Phase 1: initial prototypes ──────────────────────────────────────
         if init_prototypes is not None:

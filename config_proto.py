@@ -107,6 +107,15 @@ class ProtoConfig:
     # unimodal known-class distribution above 0.45 → cleaner ZD separation.
     inference_k_shot: int = 20
 
+    # ── Performance ───────────────────────────────────────────────────────────
+    # Automatic Mixed Precision: uses BF16 on CUDA (no GradScaler needed;
+    # BF16 has same exponent range as FP32, Ada Lovelace / Ampere / Hopper
+    # run BF16 at full Tensor Core throughput — roughly 2× FP32 speed).
+    use_amp:        bool = True
+    # torch.compile (PyTorch 2.0+): JIT-compiles the encoder for inference,
+    # giving an additional 20-40% speedup via kernel fusion.
+    compile_model:  bool = True
+
     # ── Misc ──────────────────────────────────────────────────────────────────
     seed:   int = 42
     device: str = "cuda" if torch.cuda.is_available() else "cpu"

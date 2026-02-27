@@ -288,7 +288,11 @@ def calibrate_thresholds(
         percentiles : dict — confidence distribution statistics
     """
     encoder.eval()
-    device = next(encoder.parameters()).device
+    device    = next(encoder.parameters()).device
+    use_amp   = device.type == 'cuda'
+    amp_dtype = (torch.bfloat16
+                 if (use_amp and torch.cuda.is_bf16_supported())
+                 else torch.float16)
 
     # Pool training data (all known classes, no zero-day by construction)
     all_x = torch.cat([s[0] for s in shards], dim=0)
@@ -299,21 +303,24 @@ def calibrate_thresholds(
         all_x = all_x[idx]
 
     # Build prototypes for calibration
-    if init_prototypes is not None:
-        # Use FL training prototypes — same space as will be used at inference
-        classes_list = sorted(init_prototypes.keys())
-        proto_list   = [F.normalize(init_prototypes[c].to(device), dim=-1)
-                        for c in classes_list]
-        protos       = torch.stack(proto_list)           # (C, D)
-    else:
-        # Fall back to support-set prototypes
-        support_emb = encoder(support_x.to(device))
-        protos, _   = compute_prototypes(support_emb, support_y.to(device))
+    with torch.autocast(device_type='cuda', dtype=amp_dtype, enabled=use_amp):
+        if init_prototypes is not None:
+            # Use FL training prototypes — same space as will be used at inference
+            classes_list = sorted(init_prototypes.keys())
+            proto_list   = [F.normalize(init_prototypes[c].to(device), dim=-1)
+                            for c in classes_list]
+            protos       = torch.stack(proto_list).float()   # (C, D) in FP32
+        else:
+            # Fall back to support-set prototypes
+            support_emb = encoder(support_x.to(device)).float()
+            protos, _   = compute_prototypes(support_emb, support_y.to(device))
 
-    # Confidence of each training sample against support-set prototypes
+    # Confidence of each training sample (batched for memory efficiency)
     conf_list = []
     for i in range(0, len(all_x), 512):
-        emb = encoder(all_x[i:i + 512].to(device))
+        batch = all_x[i:i + 512].to(device, non_blocking=True)
+        with torch.autocast(device_type='cuda', dtype=amp_dtype, enabled=use_amp):
+            emb = encoder(batch).float()
         d   = torch.cdist(emb, protos) ** 2
         p   = F.softmax(-d, dim=1)
         conf_list.append(p.max(dim=1).values.cpu())
@@ -521,6 +528,13 @@ def main():
     global_protos = coordinator.get_global_prototypes()
     logger.info(f"\nGlobal prototypes available for classes: "
                 f"{sorted(global_protos.keys())}")
+
+    # JIT-compile encoder for faster inference (PyTorch 2.0+ only).
+    # One-time compilation cost is paid here; subsequent forward passes
+    # benefit from kernel fusion and graph optimization (~20-40% speedup).
+    if cfg.compile_model and hasattr(torch, 'compile'):
+        logger.info("Compiling encoder with torch.compile ...")
+        encoder = torch.compile(encoder)
 
     # ── 4. Build inference support set ───────────────────────────────────────
     logger.info(f"\n[4/6] Building {cfg.inference_k_shot}-shot support set "
