@@ -130,18 +130,15 @@ def load_and_preprocess_data(
     logger.info(f"  Features after encoding: {input_dim}")
 
     # ── Sliding-window sequences ──────────────────────────────────────────────
-    # IMPORTANT: UNSW-NB15 rows are independent connection records with no
-    # meaningful inter-row temporal ordering.  The sliding window creates
-    # 30-row windows labelled by the LAST row only.  Without sorting, minority
-    # classes (Shellcode purity=4%, Worms purity=3%) land in windows that are
-    # 96-97% noise from other classes → noisy embeddings → bimodal confidence.
-    # Fix: sort training data by class label so every window is class-pure.
-    # Test data is NOT sorted (labels unknown at inference time).
-    def make_sequences(X_flat, y_flat, seq_len, stride_, sort_by_class=False):
-        if sort_by_class:
-            order = np.argsort(y_flat, kind='stable')
-            X_flat = X_flat[order]
-            y_flat = y_flat[order]
+    # NOTE on sort-by-class: sorting training data by class before sequencing
+    # creates pure windows during training but introduces a train→test domain
+    # gap: encoder trained on "30 pure Shellcode rows" sees "29 Exploits + 1
+    # Shellcode" at test time → maps Analysis/minority to high-confidence known
+    # classes → ZD detection collapses.  Use consistent (unsorted) sequences
+    # for both splits; address minority-class quality via FL prototype aggregation
+    # from training data (many samples, high quality) rather than noisy test
+    # support set.
+    def make_sequences(X_flat, y_flat, seq_len, stride_):
         seqs, labels = [], []
         for i in range(0, len(X_flat) - seq_len + 1, stride_):
             seqs.append(X_flat[i: i + seq_len])
@@ -152,9 +149,8 @@ def load_and_preprocess_data(
         )
 
     logger.info(f"  Creating sequences (len={sequence_length}, stride={stride}) ...")
-    logger.info("  Train: sorting by class label before sequencing (fixes minority-class impurity).")
-    X_train, y_train = make_sequences(X_tr_raw, y_tr, sequence_length, stride, sort_by_class=True)
-    X_test,  y_test  = make_sequences(X_te_raw, y_te, sequence_length, stride, sort_by_class=False)
+    X_train, y_train = make_sequences(X_tr_raw, y_tr, sequence_length, stride)
+    X_test,  y_test  = make_sequences(X_te_raw, y_te, sequence_length, stride)
 
     logger.info(f"  Train  : {X_train.shape} | labels {dict(zip(*torch.unique(y_train, return_counts=True)))}")
     logger.info(f"  Test   : {X_test.shape}  | labels {dict(zip(*torch.unique(y_test,  return_counts=True)))}")
@@ -264,35 +260,27 @@ def build_support_set(
 
 @torch.no_grad()
 def calibrate_thresholds(
-    shards:       list,
-    support_x:    torch.Tensor,
-    support_y:    torch.Tensor,
-    encoder:      ProtoEncoder,
-    target_fpr:   float = 0.05,
-    max_samples:  int   = 5000,
-    seed:         int   = 42,
+    shards:          list,
+    support_x:       torch.Tensor,
+    support_y:       torch.Tensor,
+    encoder:         ProtoEncoder,
+    target_fpr:      float = 0.05,
+    max_samples:     int   = 5000,
+    seed:            int   = 42,
+    init_prototypes: dict  = None,
 ):
     """
     Calibrate BOTH zero-day threshold (τ_zd) and transductive confidence
-    threshold (τ_conf) from labeled training data, evaluated against
-    support-set prototypes.
-
-    Why calibrate both?
-      τ_zd  — max softmax confidence below which a test sample is declared
-               zero-day.  With N=9 inference classes, softmax max is much
-               lower than with 5-way training → a fixed 0.50 flags ~44% of
-               ALL samples as zero-day.
-      τ_conf — minimum confidence to include a test sample in transductive
-               prototype updates.  With 9-class softmax, a fixed 0.75 means
-               almost NOTHING gets included → transduction never happens.
+    threshold (τ_conf) from labeled training data.
 
     Calibration strategy:
       1. Pool training shards (known classes only), subsample for speed.
-      2. Build initial prototypes from support_x/support_y (same as inference).
+      2. Build initial prototypes — from FL training prototypes if provided
+         (high quality, many samples), otherwise from support_x/support_y.
       3. Compute max-softmax confidence for each training sample.
       4. τ_zd   = target_fpr-th percentile  (≤ target_fpr known samples flagged)
-         τ_conf = 65th percentile           (top 35% most confident samples
-                                             included in prototype updates)
+         τ_conf = 65th percentile           (top 35% most confident included
+                                             in prototype updates)
 
     Returns:
         tau_zd   : float  — zero-day threshold
@@ -310,9 +298,17 @@ def calibrate_thresholds(
         idx   = torch.randperm(len(all_x))[:max_samples]
         all_x = all_x[idx]
 
-    # Support-set prototypes (same as will be used at inference time)
-    support_emb = encoder(support_x.to(device))
-    protos, _   = compute_prototypes(support_emb, support_y.to(device))
+    # Build prototypes for calibration
+    if init_prototypes is not None:
+        # Use FL training prototypes — same space as will be used at inference
+        classes_list = sorted(init_prototypes.keys())
+        proto_list   = [F.normalize(init_prototypes[c].to(device), dim=-1)
+                        for c in classes_list]
+        protos       = torch.stack(proto_list)           # (C, D)
+    else:
+        # Fall back to support-set prototypes
+        support_emb = encoder(support_x.to(device))
+        protos, _   = compute_prototypes(support_emb, support_y.to(device))
 
     # Confidence of each training sample against support-set prototypes
     conf_list = []
@@ -545,13 +541,14 @@ def main():
             f"max_calib_samples={cfg.calibrate_max_samples}) ..."
         )
         zero_day_thresh, trans_conf_thresh, calib_percentiles = calibrate_thresholds(
-            shards      = shards,
-            support_x   = support_x,
-            support_y   = support_y,
-            encoder     = encoder,
-            target_fpr  = cfg.calibrate_target_fpr,
-            max_samples = cfg.calibrate_max_samples,
-            seed        = cfg.seed,
+            shards           = shards,
+            support_x        = support_x,
+            support_y        = support_y,
+            encoder          = encoder,
+            target_fpr       = cfg.calibrate_target_fpr,
+            max_samples      = cfg.calibrate_max_samples,
+            seed             = cfg.seed,
+            init_prototypes  = global_protos if global_protos else None,
         )
         logger.info(
             f"  Calibrated τ_zd={zero_day_thresh:.4f}  "
@@ -581,6 +578,7 @@ def main():
         n_iterations      = cfg.trans_iterations,
         confidence_thresh = trans_conf_thresh,
         zero_day_thresh   = zero_day_thresh,
+        init_prototypes   = global_protos if global_protos else None,
     )
 
     # ── Evaluate ──────────────────────────────────────────────────────────────

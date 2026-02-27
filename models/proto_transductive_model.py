@@ -279,23 +279,26 @@ def transductive_inference(
     n_iterations:        int   = 10,
     confidence_thresh:   float = 0.75,
     zero_day_thresh:     float = 0.50,
+    init_prototypes:     Dict[int, torch.Tensor] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Transductive prototype refinement with zero-day detection.
 
-    Phase 1 — initialise prototypes from the labeled support set.
+    Phase 1 — initialise prototypes.
+        If init_prototypes is provided (dict: label → (D,) tensor, e.g. FL
+        training prototypes), use those directly — they are built from all
+        training samples and are more robust than a small test support set.
+        Otherwise fall back to computing prototypes from support_x/support_y.
+
     Phase 2 — iterate:
         a. Soft-assign every test sample to the nearest prototype.
-        b. Update each prototype using its support samples
-           + high-confidence test assignments.
+        b. Update each prototype: anchor vector + high-confidence test samples.
+           The anchor is the FL prototype (or support mean if no FL protos).
+
     Phase 3 — final decision:
         - max_confidence < zero_day_thresh  →  zero-day  (label = 2)
         - nearest prototype is Normal (0)   →  normal    (label = 0)
         - nearest prototype is any attack   →  known attack (label = 1)
-
-    This replaces TTT entropy minimisation with geometric adaptation.
-    Zero-day samples land in empty embedding space (low confidence to all
-    known prototypes) and are detected without any threshold shifting.
 
     Args:
         support_x           : (N_s, seq_len, input_dim)  — few labeled samples
@@ -305,6 +308,11 @@ def transductive_inference(
         n_iterations        : refinement iterations (T)
         confidence_thresh   : min softmax score to include in prototype update
         zero_day_thresh     : max softmax score below which → zero-day
+        init_prototypes     : optional dict {label: (D,) tensor} — pre-computed
+                              FL training prototypes used as initial anchors.
+                              When provided, support_x/support_y are still
+                              embedded and used to *supplement* the anchor, but
+                              the anchor dominates the initial prototype quality.
 
     Returns:
         binary_preds   : (N_t,)  — 0=Normal, 1=Known Attack, 2=Zero-Day
@@ -322,8 +330,28 @@ def transductive_inference(
         support_emb = encoder(support_x)   # (N_s, D)
         test_emb    = encoder(test_x)      # (N_t, D)
 
-        # ── Phase 1: initial prototypes from support set only ────────────────
-        protos, classes = compute_prototypes(support_emb, support_y)
+        # ── Phase 1: initial prototypes ──────────────────────────────────────
+        if init_prototypes is not None:
+            # Use FL training prototypes (high quality, many samples).
+            # Supplement each with the test support mean to allow slight
+            # adaptation to the test distribution.
+            classes_list = sorted(init_prototypes.keys())
+            classes      = torch.tensor(classes_list, device=device)
+            proto_list   = []
+            for cls in classes_list:
+                fl_proto = init_prototypes[cls].to(device)      # (D,)
+                s_mask   = support_y == cls
+                if s_mask.sum() > 0:
+                    s_mean  = support_emb[s_mask].mean(dim=0)   # (D,)
+                    # Weight FL proto more heavily (it comes from many samples)
+                    combined = F.normalize(fl_proto + s_mean, dim=-1)
+                else:
+                    combined = F.normalize(fl_proto, dim=-1)
+                proto_list.append(combined)
+            protos = torch.stack(proto_list)                     # (C, D)
+        else:
+            # Fall back to pure support-set prototypes
+            protos, classes = compute_prototypes(support_emb, support_y)
         # protos : (C, D),  classes : (C,)
 
         # ── Phase 2: iterative refinement ────────────────────────────────────
@@ -337,18 +365,22 @@ def transductive_inference(
 
             new_protos = []
             for i, cls in enumerate(classes):
-                # Anchor: support samples for this class (always included)
-                s_mask   = support_y == cls
-                s_emb    = support_emb[s_mask]        # (K, D)
+                cls_key = cls.item()
+                # Anchor: FL prototype (if available) or support mean
+                if init_prototypes is not None and cls_key in init_prototypes:
+                    anchor = init_prototypes[cls_key].to(device).unsqueeze(0)
+                else:
+                    s_mask = support_y == cls
+                    anchor = support_emb[s_mask]   # (K, D)
 
                 # Confident test assignments to this class
-                c_mask   = (pred_idx == i) & (confidence > confidence_thresh)
+                c_mask = (pred_idx == i) & (confidence > confidence_thresh)
 
                 if c_mask.sum() > 0:
-                    contrib  = test_emb[c_mask]           # (M, D)
-                    all_emb  = torch.cat([s_emb, contrib], dim=0)
+                    contrib = test_emb[c_mask]             # (M, D)
+                    all_emb = torch.cat([anchor, contrib], dim=0)
                 else:
-                    all_emb  = s_emb
+                    all_emb = anchor
 
                 new_protos.append(all_emb.mean(dim=0))
 
