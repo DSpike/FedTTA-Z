@@ -1,0 +1,92 @@
+"""
+Configuration for Federated Transductive Prototypical Network (FedProto)
+New approach — separate from the existing FedTTA-Z system.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional
+import torch
+
+
+@dataclass
+class ProtoConfig:
+
+    # ── Data ──────────────────────────────────────────────────────────────────
+    data_path: str  = "UNSW_NB15_training-set.csv"
+    test_path: str  = "UNSW_NB15_testing-set.csv"
+
+    # Zero-day attack: excluded from ALL training, detected at inference
+    zero_day_attack: str = "Analysis"
+
+    # UNSW-NB15 label map  (shared with existing system, read-only)
+    attack_types: dict = field(default_factory=lambda: {
+        'Normal':        0,
+        'Fuzzers':       1,
+        'Analysis':      2,   # ← zero-day
+        'Backdoor':      3,
+        'DoS':           4,
+        'Exploits':      5,
+        'Generic':       6,
+        'Reconnaissance':7,
+        'Shellcode':     8,
+        'Worms':         9,
+    })
+
+    @property
+    def zero_day_label(self) -> int:
+        return self.attack_types[self.zero_day_attack]
+
+    @property
+    def known_attack_labels(self) -> list:
+        """All attack labels visible during training (excludes zero-day)."""
+        return [v for k, v in self.attack_types.items()
+                if k != 'Normal' and k != self.zero_day_attack]
+
+    @property
+    def training_labels(self) -> list:
+        """Normal + known attacks — the full set seen during training."""
+        return [0] + self.known_attack_labels
+
+    # ── Encoder ───────────────────────────────────────────────────────────────
+    input_dim:      int   = 42       # features: 45 CSV cols − id − attack_cat − label
+    hidden_dim:     int   = 128      # TCN hidden dimension
+    embedding_dim:  int   = 64       # output embedding dimension (L2-normalised)
+    sequence_length:int   = 30
+    sequence_stride:int   = 15
+
+    # ── Episodic Training ─────────────────────────────────────────────────────
+    # n_way: Normal (1) + randomly sampled attack types (n_way - 1)
+    n_way:      int = 5    # 1 Normal + 4 attack types per episode
+    k_shot:     int = 5    # labeled support samples per class
+    n_query:    int = 15   # query samples per class (labels used for loss only)
+    n_episodes: int = 100  # episodes per epoch
+    meta_epochs:int = 10   # local training epochs per FL round
+
+    # ── Federated Learning ────────────────────────────────────────────────────
+    num_clients:     int   = 5
+    num_rounds:      int   = 10
+    learning_rate:   float = 0.001
+    weight_decay:    float = 1e-4
+    # Non-IID data distribution — α=0.5 gives realistic heterogeneity
+    # (α=100 in FedTTA-Z was near-IID; this is intentionally harder)
+    dirichlet_alpha: float = 0.5
+
+    # ── Transductive Inference ────────────────────────────────────────────────
+    # T: number of prototype refinement iterations at test time
+    trans_iterations:        int   = 10
+    # Minimum softmax confidence to include a test sample in prototype update
+    trans_confidence_thresh: float = 0.75
+    # Maximum softmax confidence below which a sample is declared zero-day
+    zero_day_thresh:         float = 0.50
+
+    # ── Support Set at Inference ──────────────────────────────────────────────
+    # How many labeled examples per class to build inference prototypes
+    inference_k_shot: int = 5
+
+    # ── Misc ──────────────────────────────────────────────────────────────────
+    seed:   int = 42
+    device: str = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+# Single shared instance
+proto_config = ProtoConfig()
