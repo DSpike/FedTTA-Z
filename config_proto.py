@@ -16,15 +16,15 @@ class ProtoConfig:
     test_path: str  = "UNSW_NB15_testing-set.csv"
 
     # Zero-day attack: excluded from ALL training, detected at inference
-    zero_day_attack: str = "DoS"
+    zero_day_attack: str = "Backdoor"
 
     # UNSW-NB15 label map  (shared with existing system, read-only)
     attack_types: dict = field(default_factory=lambda: {
         'Normal':        0,
         'Fuzzers':       1,
         'Analysis':      2,
-        'Backdoor':      3,
-        'DoS':           4,   # ← zero-day when zero_day_attack="DoS"
+        'Backdoor':      3,   # ← zero-day
+        'DoS':           4,
         'Exploits':      5,
         'Generic':       6,
         'Reconnaissance':7,
@@ -49,10 +49,17 @@ class ProtoConfig:
 
     # ── Encoder ───────────────────────────────────────────────────────────────
     input_dim:      int   = 42       # features: 45 CSV cols − id − attack_cat − label
-    hidden_dim:     int   = 128      # TCN hidden dimension
+    hidden_dim:     int   = 128      # MLP hidden base dimension
     embedding_dim:  int   = 64       # output embedding dimension (L2-normalised)
-    sequence_length:int   = 30
-    sequence_stride:int   = 15
+    # sequence_length=1 → single-row MLP encoder (no TCN).
+    # UNSW-NB15 rows are independent connection records — there is no
+    # meaningful temporal order between rows, so the TCN sliding window
+    # only adds noise (minority-class windows are 94-97% other-class flows).
+    # With seq_len=1 every row is its own sample: no contamination, no
+    # train-test distribution mismatch, and minority classes like Worms go
+    # from 1 noisy sequence to 130 clean single-row samples.
+    sequence_length:int   = 1
+    sequence_stride:int   = 1
 
     # ── Episodic Training ─────────────────────────────────────────────────────
     # n_way: Normal (1) + up to (n_way - 1) attack types per episode.

@@ -26,31 +26,60 @@ logger = logging.getLogger(__name__)
 
 class ProtoEncoder(nn.Module):
     """
-    TCN-based encoder that maps traffic sequences to a
-    L2-normalised embedding space.
+    Encoder that maps network-flow features to an L2-normalised embedding.
+
+    Two modes selected automatically by sequence_length:
+
+    sequence_length == 1  →  MLP encoder  (recommended for UNSW-NB15)
+        Each input row is an independent connection record; the TCN sliding
+        window only contaminates minority-class samples with noise from
+        surrounding majority-class flows.  MLP embeds each flow from its own
+        42 features with no cross-row contamination.
+
+        Architecture: Linear(42→hidden*4) → BN → ReLU → Dropout
+                    → Linear(hidden*4→hidden*2) → BN → ReLU → Dropout
+                    → projection head → L2-norm → embedding_dim
+
+    sequence_length > 1   →  Multi-scale TCN encoder (legacy)
+        Used when genuine temporal ordering exists in the data.
 
     Input  : (batch, seq_len, input_dim)
-    Output : (batch, embedding_dim)  — unit vectors
+    Output : (batch, embedding_dim)  — unit vectors on the hypersphere
     """
 
     def __init__(self, input_dim: int, hidden_dim: int,
                  embedding_dim: int, sequence_length: int,
                  dropout: float = 0.2):
         super().__init__()
+        self.sequence_length = sequence_length
 
-        # Reuse the existing multi-scale TCN — never modified
-        from models.optimized_tcn_module import OptimizedMultiScaleTCN
-        self.tcn = OptimizedMultiScaleTCN(
-            input_dim=input_dim,
-            sequence_length=sequence_length,
-            hidden_dim=hidden_dim,
-            dropout=dropout,
-        )
-        tcn_out_dim = hidden_dim + (hidden_dim // 2) + (hidden_dim * 2)
+        if sequence_length == 1:
+            # ── MLP encoder (single-row / tabular mode) ───────────────────
+            self.backbone = nn.Sequential(
+                nn.Linear(input_dim, hidden_dim * 4),
+                nn.BatchNorm1d(hidden_dim * 4),
+                nn.ReLU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden_dim * 4, hidden_dim * 2),
+                nn.BatchNorm1d(hidden_dim * 2),
+                nn.ReLU(),
+                nn.Dropout(dropout),
+            )
+            backbone_out = hidden_dim * 2
+        else:
+            # ── TCN encoder (sequence mode) ───────────────────────────────
+            from models.optimized_tcn_module import OptimizedMultiScaleTCN
+            self.backbone = OptimizedMultiScaleTCN(
+                input_dim=input_dim,
+                sequence_length=sequence_length,
+                hidden_dim=hidden_dim,
+                dropout=dropout,
+            )
+            backbone_out = hidden_dim + (hidden_dim // 2) + (hidden_dim * 2)
 
-        # Two-layer projection to embedding space
+        # Shared projection head
         self.projection = nn.Sequential(
-            nn.Linear(tcn_out_dim, embedding_dim * 2),
+            nn.Linear(backbone_out, embedding_dim * 2),
             nn.BatchNorm1d(embedding_dim * 2),
             nn.ReLU(),
             nn.Dropout(0.3),
@@ -74,7 +103,9 @@ class ProtoEncoder(nn.Module):
         x : (batch, seq_len, input_dim)
         returns : (batch, embedding_dim) — L2 unit vectors
         """
-        h = self.tcn(x)             # (batch, tcn_out_dim)
+        if self.sequence_length == 1:
+            x = x.squeeze(1)        # (batch, 1, input_dim) → (batch, input_dim)
+        h = self.backbone(x)        # (batch, backbone_out)
         z = self.projection(h)      # (batch, embedding_dim)
         return F.normalize(z, dim=-1)
 
