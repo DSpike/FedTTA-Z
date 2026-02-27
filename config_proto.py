@@ -16,15 +16,15 @@ class ProtoConfig:
     test_path: str  = "UNSW_NB15_testing-set.csv"
 
     # Zero-day attack: excluded from ALL training, detected at inference
-    zero_day_attack: str = "Backdoor"
+    zero_day_attack: str = "DoS"
 
     # UNSW-NB15 label map  (shared with existing system, read-only)
     attack_types: dict = field(default_factory=lambda: {
         'Normal':        0,
         'Fuzzers':       1,
         'Analysis':      2,
-        'Backdoor':      3,   # ← zero-day
-        'DoS':           4,
+        'Backdoor':      3,
+        'DoS':           4,   # ← zero-day when zero_day_attack="DoS"
         'Exploits':      5,
         'Generic':       6,
         'Reconnaissance':7,
@@ -95,7 +95,9 @@ class ProtoConfig:
     # fraction of known-class samples are flagged as zero-day.
     # This makes τ model-agnostic and robust to n_way/n_class mismatches.
     calibrate_thresh:     bool  = True
-    calibrate_target_fpr: float = 0.05   # ≤ 5% false alarm on known-class train data
+    # Allow more aggressive zero-day detection by permitting a higher FPR
+    # on known-class training data when calibrating τ_zd.
+    calibrate_target_fpr: float = 0.15   # ≤ 15% false alarm on known-class train data
     calibrate_max_samples:int   = 5000   # cap for speed
 
     # ── Support Set at Inference ──────────────────────────────────────────────
@@ -114,7 +116,8 @@ class ProtoConfig:
     use_amp:        bool = True
     # torch.compile (PyTorch 2.0+): JIT-compiles the encoder for inference,
     # giving an additional 20-40% speedup via kernel fusion.
-    compile_model:  bool = True
+    # Requires Triton — Linux only. Set False on Windows.
+    compile_model:  bool = False
 
     # ── Misc ──────────────────────────────────────────────────────────────────
     seed:   int = 42
