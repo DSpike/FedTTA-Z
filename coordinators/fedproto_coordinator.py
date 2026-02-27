@@ -91,11 +91,33 @@ class FedProtoClient:
         model.train()
         total_loss, total_acc, total_eps = 0.0, 0.0, 0
 
+        # Dynamic n_way: use ALL available attack classes in this client's shard
+        # (up to cfg.n_way), so every episode covers as many class pairs as possible.
+        # This is critical when cfg.n_way = 9: Dirichlet-split clients may not have
+        # all 8 attack types, so we fall back to whatever is available.
+        avail_attack_labels = [
+            int(l) for l in data_y.unique().tolist()
+            if int(l) != 0 and int(l) != cfg.zero_day_label
+        ]
+        n_way_actual = min(cfg.n_way, len(avail_attack_labels) + 1)  # +1 for Normal
+
+        if n_way_actual < 2:
+            logger.warning(
+                f"Client {self.client_id}: no attack classes in shard, skipping training."
+            )
+            return model.state_dict(), {}, {}
+
+        if n_way_actual < cfg.n_way:
+            logger.info(
+                f"Client {self.client_id}: {len(avail_attack_labels)} attack class(es) "
+                f"available → using {n_way_actual}-way (requested {cfg.n_way}-way)"
+            )
+
         for epoch in range(cfg.meta_epochs):
             # Fresh episodes each epoch — different random samples
             episodes = create_proto_episodes(
                 data_x, data_y,
-                n_way         = cfg.n_way,
+                n_way         = n_way_actual,
                 k_shot        = cfg.k_shot,
                 n_query       = cfg.n_query,
                 n_episodes    = cfg.n_episodes,

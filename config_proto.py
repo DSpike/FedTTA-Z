@@ -55,8 +55,15 @@ class ProtoConfig:
     sequence_stride:int   = 15
 
     # ── Episodic Training ─────────────────────────────────────────────────────
-    # n_way: Normal (1) + randomly sampled attack types (n_way - 1)
-    n_way:      int = 5    # 1 Normal + 4 attack types per episode
+    # n_way: Normal (1) + up to (n_way - 1) attack types per episode.
+    # IMPORTANT: set n_way = total known classes (9) to train ALL class pairs
+    # jointly every episode → globally consistent embedding space.
+    # With 5-way, C(8,4)=70 class combinations → many pairs never jointly
+    # trained → ~25% of samples land in wrong region → bimodal confidence.
+    # In FedProtoClient.train() the actual n_way used is
+    #   min(n_way, available_attack_classes_in_this_client + 1)
+    # so clients with fewer classes fall back gracefully.
+    n_way:      int = 9    # 1 Normal + 8 attack types (all known classes)
     k_shot:     int = 5    # labeled support samples per class
     n_query:    int = 15   # query samples per class (labels used for loss only)
     n_episodes: int = 100  # episodes per epoch
