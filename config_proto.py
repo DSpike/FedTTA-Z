@@ -16,14 +16,14 @@ class ProtoConfig:
     test_path: str  = "UNSW_NB15_testing-set.csv"
 
     # Zero-day attack: excluded from ALL training, detected at inference
-    zero_day_attack: str = "Analysis"
+    zero_day_attack: str = "Backdoor"
 
     # UNSW-NB15 label map  (shared with existing system, read-only)
     attack_types: dict = field(default_factory=lambda: {
         'Normal':        0,
         'Fuzzers':       1,
-        'Analysis':      2,   # ← zero-day
-        'Backdoor':      3,
+        'Analysis':      2,
+        'Backdoor':      3,   # ← zero-day
         'DoS':           4,
         'Exploits':      5,
         'Generic':       6,
