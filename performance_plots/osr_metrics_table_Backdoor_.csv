@@ -1,0 +1,9 @@
+metric,value,target
+oscr,0.478261,maximize
+open_auc,0.449368,maximize
+zdr,0.108696,>=0.90
+far,0.042857,<=0.01
+prototype_separation,0.000000,maximize
+separation_score,0.779280,maximize
+osr_distance_threshold,8.946169,n/a
+osr_recommended_threshold,5.938431,far_constraint

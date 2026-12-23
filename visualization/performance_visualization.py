@@ -1220,6 +1220,13 @@ class PerformanceVisualizer:
         ax1.legend(loc='upper left', fontsize=10, prop={'family': 'Times New Roman'}, framealpha=0.9)
         ax1.grid(True, alpha=0.3, axis='y')
         
+        # Apply IEEE standard styling matching confusion matrix configuration
+        ax1.spines['top'].set_visible(False)
+        ax1.spines['right'].set_visible(False)
+        ax1.spines['left'].set_linewidth(0.5)
+        ax1.spines['bottom'].set_linewidth(0.5)
+        ax1.tick_params(axis='both', which='major', labelsize=10)
+        
         # Add note about zero-day specific evaluation
         note_text = ("Note: Metrics calculated on ZERO-DAY SAMPLES ONLY (all samples are attacks).\n"
                     "ZDR (Zero-Day Detection Rate) and Recall are the primary meaningful metrics.\n"
@@ -1237,7 +1244,8 @@ class PerformanceVisualizer:
         if save:
             try:
                 plot_path = os.path.join(self.output_dir, self._get_filename("zero_day_performance_comparison"))
-                plt.savefig(plot_path, dpi=300, bbox_inches='tight', facecolor='white', edgecolor='none')
+                plt.savefig(plot_path, dpi=300, bbox_inches='tight', facecolor='white', 
+                           edgecolor='none', pad_inches=0.1)
                 logger.info(f"✅ Zero-day performance comparison plot saved: {plot_path}")
             except Exception as e:
                 logger.error(f"❌ Failed to save zero-day plot: {str(e)}")
