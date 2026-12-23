@@ -44,6 +44,27 @@ class PerformanceVisualizer:
         
         # Create output directory
         os.makedirs(output_dir, exist_ok=True)
+        # Set IEEE top-tier paper standard parameters
+        plt.rcParams.update({
+            'font.family': 'Times New Roman',
+            'font.size': 10,
+            'axes.linewidth': 1.2,
+            'axes.spines.top': True,
+            'axes.spines.right': True,
+            'axes.spines.left': True,
+            'axes.spines.bottom': True,
+            'grid.linewidth': 0.6,
+            'grid.alpha': 0.3,
+            'lines.linewidth': 2.0,
+            'lines.markersize': 6,
+            'xtick.labelsize': 9,
+            'ytick.labelsize': 9,
+            'legend.fontsize': 9,
+            'figure.titlesize': 12,
+            'axes.titlesize': 11,
+            'figure.dpi': 300
+        })
+        logger.info(f"Performance visualizer initialized. Output directory: {output_dir}")
     
     def _get_filename(self, plot_type: str) -> str:
         """Generate filename including attack name"""
@@ -58,29 +79,6 @@ class PerformanceVisualizer:
             return f" ({self.attack_name} Attack)"
         else:
             return ""
-        
-        # Set IEEE top-tier paper standard parameters
-        plt.rcParams.update({
-            'font.family': 'Times New Roman',  # IEEE standard serif font
-            'font.size': 10,                   # IEEE standard font size
-            'axes.linewidth': 1.2,             # Professional axes thickness
-            'axes.spines.top': True,
-            'axes.spines.right': True,
-            'axes.spines.left': True,
-            'axes.spines.bottom': True,
-            'grid.linewidth': 0.6,             # Subtle grid
-            'grid.alpha': 0.3,                 # Light grid
-            'lines.linewidth': 2.0,            # Professional line thickness
-            'lines.markersize': 6,             # Appropriate marker size
-            'xtick.labelsize': 9,              # Consistent tick label size
-            'ytick.labelsize': 9,
-            'legend.fontsize': 9,              # Legend font size
-            'figure.titlesize': 12,            # Figure title size
-            'axes.titlesize': 11,              # Subplot title size
-            'figure.dpi': 300                  # High resolution for IEEE papers
-        })
-        
-        logger.info(f"Performance visualizer initialized. Output directory: {output_dir}")
     
     def plot_training_history(self, training_history: Dict[str, List], save: bool = True) -> str:
         """
