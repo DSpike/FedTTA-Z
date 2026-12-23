@@ -1,0 +1,139 @@
+{
+  "ablation": "num_rounds",
+  "num_rounds": 5,
+  "config": {
+    "dataset": "toniot",
+    "n_way": 9,
+    "k_shot": 5,
+    "num_rounds": 5,
+    "num_clients": 5,
+    "meta_epochs": 15,
+    "dirichlet_alpha": 0.5,
+    "zero_day_attack": "mitm",
+    "trans_iterations": 3,
+    "tau_zd_used": 0.05550750717520714,
+    "tau_conf_used": 0.5436995625495911,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 20,
+    "sequence_length": 3,
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 38
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.5395776033401489,
+    "p25": 0.5416202545166016,
+    "p50": 0.5420637726783752,
+    "p65": 0.5436995625495911,
+    "p75": 0.5437024831771851,
+    "p95": 0.544699490070343,
+    "mean": 0.5411525368690491,
+    "dist_p90": 0.055097948759794235,
+    "dist_p95": 0.05550750717520714,
+    "dist_mean": 0.029928527772426605
+  },
+  "results": {
+    "overall_accuracy": 0.9970720559880025,
+    "precision": 0.9970093457943925,
+    "recall": 0.9991570665917393,
+    "f1": 0.9980820508022641,
+    "mcc": 0.991907383387152,
+    "confusion_matrix": [
+      [
+        9882,
+        96
+      ],
+      [
+        27,
+        32004
+      ]
+    ],
+    "zero_day_detection_rate": 0.6714975845410628,
+    "zero_day_false_alarm": 0.12487440792306588,
+    "normal_accuracy": 0.9903788334335538,
+    "known_attack_recall": 0.9995915032679739,
+    "mean_confidence": 0.5406198501586914,
+    "n_zero_day_pred": 5359,
+    "n_test_samples": 42009
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 2,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 3,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 4,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 5,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      }
+    ]
+  }
+}

@@ -88,21 +88,24 @@ class OptimizedTCN(nn.Module):
         Args:
             x: Input tensor of shape (batch_size, sequence_length, input_size)
         Returns:
-            output: Output tensor of shape (batch_size, sequence_length, output_size)
+            output: Output tensor of shape (batch_size, output_size)
+                    Only the last (causal) timestep is projected — all earlier
+                    timestep projections are wasteful for any seq_len > 1.
         """
         # Convert to (batch_size, input_size, sequence_length) for Conv1d
         x = x.permute(0, 2, 1)
-        
-        # Apply TCN layers
+
+        # Apply TCN layers → (batch_size, channels, sequence_length)
         output = self.network(x)
-        
-        # Convert back to (batch_size, sequence_length, output_size)
-        output = output.permute(0, 2, 1)
-        
-        # Apply final linear layer
-        output = self.linear(output)
-        
-        return output
+
+        # Extract last timestep only before the linear projection.
+        # In a causal TCN, output[:, :, -1] is the only position that has
+        # access to the full sequence history — analogous to LSTM's h_T.
+        # Applying the linear here (not across all timesteps) avoids computing
+        # (seq_len - 1) projections that are immediately discarded, which
+        # matters when seq_len is large (e.g. 10, 30).
+        last = output[:, :, -1]           # (batch_size, channels)
+        return self.linear(last)          # (batch_size, output_size)
 
 class OptimizedMultiScaleTCN(nn.Module):
     """Optimized multi-scale TCN with reduced hidden dimensions"""
@@ -132,19 +135,13 @@ class OptimizedMultiScaleTCN(nn.Module):
         Args:
             x: Input tensor of shape (batch_size, sequence_length, input_dim)
         Returns:
-            combined_features: Pooled features of shape (batch_size, total_dim)
+            combined_features: shape (batch_size, total_dim)
+                Each branch returns (batch_size, branch_output_size) — the last
+                causal timestep projected by the branch's linear layer.
         """
-        # Process through each TCN branch
-        out1 = self.tcn_branch1(x)  # (batch_size, sequence_length, hidden_dim)
-        out2 = self.tcn_branch2(x)  # (batch_size, sequence_length, hidden_dim // 2)
-        out3 = self.tcn_branch3(x)  # (batch_size, sequence_length, hidden_dim * 2)
-        
-        # Pool the last time step from each branch
-        pooled_out1 = out1[:, -1, :]  # (batch_size, hidden_dim)
-        pooled_out2 = out2[:, -1, :]  # (batch_size, hidden_dim // 2)
-        pooled_out3 = out3[:, -1, :]  # (batch_size, hidden_dim * 2)
-        
-        # Concatenate pooled outputs
-        combined_features = torch.cat([pooled_out1, pooled_out2, pooled_out3], dim=1)
-        
-        return combined_features
+        # Each branch returns (batch_size, branch_output_size) directly
+        out1 = self.tcn_branch1(x)   # (batch_size, hidden_dim)
+        out2 = self.tcn_branch2(x)   # (batch_size, hidden_dim // 2)
+        out3 = self.tcn_branch3(x)   # (batch_size, hidden_dim * 2)
+
+        return torch.cat([out1, out2, out3], dim=1)   # (batch_size, total_dim)

@@ -1,0 +1,62 @@
+{
+  "ablation": "trans_iterations",
+  "trans_iterations": 1,
+  "config": {
+    "dataset": "botiot",
+    "n_way": 3,
+    "k_shot": 5,
+    "num_rounds": 10,
+    "num_clients": 5,
+    "meta_epochs": 15,
+    "dirichlet_alpha": 0.5,
+    "zero_day_attack": "Reconnaissance",
+    "trans_iterations": 3,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 5,
+    "sequence_length": 1,
+    "encoder_type": "tcn",
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 10,
+    "tau_zd_used": 0.20965667068958282,
+    "tau_conf_used": 0.9057269096374512,
+    "trans_iterations_used": 1
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.8865973949432373,
+    "p25": 0.9022603034973145,
+    "p50": 0.9055444598197937,
+    "p65": 0.9057269096374512,
+    "p75": 0.905902087688446,
+    "p95": 0.9177621006965637,
+    "mean": 0.9004594087600708,
+    "dist_p90": 0.11998958885669708,
+    "dist_p95": 0.20965667068958282,
+    "dist_mean": 0.09473655372858047
+  },
+  "results": {
+    "overall_accuracy": 0.8029528676888131,
+    "precision": 1.0,
+    "recall": 0.7922155688622754,
+    "f1": 0.884062813230872,
+    "confusion_matrix": [
+      [
+        91,
+        0
+      ],
+      [
+        347,
+        1323
+      ]
+    ],
+    "zero_day_detection_rate": 0.49416666666666664,
+    "zero_day_false_alarm": 0.07130124777183601,
+    "normal_accuracy": 1.0,
+    "known_attack_recall": 0.9957446808510638,
+    "mean_confidence": 0.8854163885116577,
+    "n_zero_day_pred": 633,
+    "n_test_samples": 1761
+  },
+  "history": []
+}

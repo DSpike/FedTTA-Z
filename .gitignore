@@ -114,3 +114,8 @@ Thumbs.db
 config_backups/
 *.log
 enhanced_blockchain_federated_system_state.json
+
+# Datasets (large; back up outside git)
+BoT-IoT/
+BoT-IoT5%/
+Train_Test_Network_dataset/

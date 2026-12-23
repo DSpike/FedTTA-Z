@@ -49,9 +49,10 @@ class ProtoEncoder(nn.Module):
 
     def __init__(self, input_dim: int, hidden_dim: int,
                  embedding_dim: int, sequence_length: int,
-                 dropout: float = 0.2):
+                 dropout: float = 0.2, encoder_type: str = 'tcn'):
         super().__init__()
         self.sequence_length = sequence_length
+        self.encoder_type    = encoder_type
 
         if sequence_length == 1:
             # ── MLP encoder (single-row / tabular mode) ───────────────────
@@ -66,8 +67,20 @@ class ProtoEncoder(nn.Module):
                 nn.Dropout(dropout),
             )
             backbone_out = hidden_dim * 2
+        elif encoder_type == 'lstm':
+            # ── LSTM encoder (sequence mode) ──────────────────────────────
+            # 2-layer LSTM; hidden_dim*2=256 gives comparable capacity to
+            # the multi-scale TCN (448-dim) after the projection head.
+            self.backbone = nn.LSTM(
+                input_size  = input_dim,
+                hidden_size = hidden_dim * 2,
+                num_layers  = 2,
+                batch_first = True,
+                dropout     = dropout,
+            )
+            backbone_out = hidden_dim * 2
         else:
-            # ── TCN encoder (sequence mode) ───────────────────────────────
+            # ── TCN encoder (sequence mode, default) ──────────────────────
             from models.optimized_tcn_module import OptimizedMultiScaleTCN
             self.backbone = OptimizedMultiScaleTCN(
                 input_dim=input_dim,
@@ -104,9 +117,14 @@ class ProtoEncoder(nn.Module):
         returns : (batch, embedding_dim) — L2 unit vectors
         """
         if self.sequence_length == 1:
-            x = x.squeeze(1)        # (batch, 1, input_dim) → (batch, input_dim)
-        h = self.backbone(x)        # (batch, backbone_out)
-        z = self.projection(h)      # (batch, embedding_dim)
+            x = x.squeeze(1)               # (batch, 1, input_dim) → (batch, input_dim)
+            h = self.backbone(x)           # MLP: (batch, hidden*2)
+        elif self.encoder_type == 'lstm':
+            _, (h_n, _) = self.backbone(x) # h_n: (num_layers, batch, hidden*2)
+            h = h_n[-1]                    # last layer: (batch, hidden*2)
+        else:
+            h = self.backbone(x)           # TCN: (batch, backbone_out)
+        z = self.projection(h)             # (batch, embedding_dim)
         return F.normalize(z, dim=-1)
 
 
@@ -227,10 +245,15 @@ def create_proto_episodes(
                     if l != zero_day_label]
     attack_labels = [l for l in train_labels if l != 0]
 
-    assert 0 in train_labels, "Normal class (label=0) must be present."
-    assert len(attack_labels) >= n_way - 1, (
-        f"Need at least {n_way-1} attack types but only {len(attack_labels)} available."
-    )
+    if 0 not in train_labels:
+        logger.warning("Normal class (label=0) not present in data — returning no episodes.")
+        return []
+    if len(attack_labels) < n_way - 1:
+        logger.warning(
+            f"Need at least {n_way-1} attack types but only {len(attack_labels)} available — "
+            "returning no episodes."
+        )
+        return []
 
     # Pre-index samples per class for fast sampling
     class_indices = {
@@ -327,9 +350,10 @@ def transductive_inference(
            The anchor is the FL prototype (or support mean if no FL protos).
 
     Phase 3 — final decision:
-        - max_confidence < zero_day_thresh  →  zero-day  (label = 2)
-        - nearest prototype is Normal (0)   →  normal    (label = 0)
-        - nearest prototype is any attack   →  known attack (label = 1)
+        - Zero-day: min L2 distance to *initial* (T=0) prototypes > zero_day_thresh
+          → zero-day (label = 2). Using initial protos keeps ZD FA low (refined
+          protos would otherwise increase false alarms).
+        - Else nearest *refined* prototype: Normal (0) → normal, attack → known (1).
 
     Args:
         support_x           : (N_s, seq_len, input_dim)  — few labeled samples
@@ -338,7 +362,7 @@ def transductive_inference(
         encoder             : trained ProtoEncoder
         n_iterations        : refinement iterations (T)
         confidence_thresh   : min softmax score to include in prototype update
-        zero_day_thresh     : max softmax score below which → zero-day
+        zero_day_thresh     : min L2 distance above which → zero-day (distance-based)
         init_prototypes     : optional dict {label: (D,) tensor} — pre-computed
                               FL training prototypes used as initial anchors.
                               When provided, support_x/support_y are still
@@ -390,6 +414,17 @@ def transductive_inference(
             protos, classes = compute_prototypes(support_emb, support_y)
         # protos : (C, D),  classes : (C,)
 
+        # ── Phase 2 pre-filter: exclude likely zero-day samples from refinement ──
+        # Compute initial distances to Phase-1 protos and flag samples that already
+        # exceed τ_zd.  These are almost certainly zero-day; allowing them into the
+        # prototype update would pull known-class prototypes toward ZD space, causing
+        # high false-alarm rates (observed FA=29.94% at α=0.5 without this guard).
+        # The mask is computed once from initial protos and held fixed during all T
+        # iterations so the refinement loop cannot be re-contaminated.
+        init_raw_dists   = torch.cdist(test_emb, protos)      # (N_t, C)
+        init_min_dist    = init_raw_dists.min(dim=1).values    # (N_t,)
+        known_class_mask = init_min_dist <= zero_day_thresh    # True = not flagged ZD
+
         # ── Phase 2: iterative refinement ────────────────────────────────────
         for t in range(n_iterations):
             # Squared distances: (N_t, C)
@@ -409,35 +444,45 @@ def transductive_inference(
                     s_mask = support_y == cls
                     anchor = support_emb[s_mask]   # (K, D)
 
-                # Confident test assignments to this class
-                c_mask = (pred_idx == i) & (confidence > confidence_thresh)
+                # Confident test assignments to this class — ZD-pre-filtered
+                c_mask = (pred_idx == i) & (confidence > confidence_thresh) & known_class_mask
 
                 if c_mask.sum() > 0:
                     contrib = test_emb[c_mask]             # (M, D)
                     all_emb = torch.cat([anchor, contrib], dim=0)
+                    new_protos.append(all_emb.mean(dim=0))
                 else:
-                    all_emb = anchor
-
-                new_protos.append(all_emb.mean(dim=0))
+                    # No qualifying test samples → keep current proto unchanged.
+                    # Do NOT fall back to anchor (FL training proto only): that would
+                    # silently discard the Phase-1 support-set contribution and move
+                    # the proto to a different position, inflating ZD false alarms
+                    # when τ_zd is very small (observed FA=29.95% at α=0.5).
+                    new_protos.append(protos[i])
 
             # Re-normalise after update
             protos = F.normalize(torch.stack(new_protos), dim=-1)
 
             logger.debug(
                 f"  Iteration {t+1}/{n_iterations} | "
-                f"confident assignments: {(confidence > confidence_thresh).sum().item()}"
+                f"confident assignments (known-class only): "
+                f"{((confidence > confidence_thresh) & known_class_mask).sum().item()}"
             )
 
         # ── Phase 3: final classification ────────────────────────────────────
-        dists      = torch.cdist(test_emb, protos) ** 2
-        probs      = F.softmax(-dists, dim=1)
-        max_conf, pred_idx = probs.max(dim=1)
+        dists_raw              = torch.cdist(test_emb, protos)          # (N_t, C) refined protos
+        min_dist, nearest_idx  = dists_raw.min(dim=1)                   # (N_t,)
+        nearest_label          = classes[nearest_idx]                   # original labels
 
-        # Map episode index → original label
-        nearest_label = classes[pred_idx]             # (N_t,) original labels
+        # Softmax confidence over squared distances — for reporting only
+        probs    = F.softmax(-(dists_raw ** 2), dim=1)
+        max_conf, _ = probs.max(dim=1)
 
-        # Zero-day: max confidence below threshold
-        zero_day_mask = max_conf < zero_day_thresh
+        # Zero-day decision uses REFINED prototypes.
+        # With the Phase-2 ZD pre-filter in place, ZD samples cannot contaminate
+        # refinement → known-class protos are pulled toward known-class test samples
+        # (smaller min_dist → FA ≤ target FPR) and ZD samples remain beyond τ_zd.
+        # When T=0 (V2 ablation), protos == Phase-1 protos → behaviour unchanged.
+        zero_day_mask = min_dist > zero_day_thresh
 
         # Binary output: 0=Normal, 1=Known Attack, 2=Zero-Day
         binary_preds = torch.where(

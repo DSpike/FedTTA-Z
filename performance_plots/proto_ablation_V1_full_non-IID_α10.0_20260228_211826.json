@@ -1,0 +1,218 @@
+{
+  "ablation": "component",
+  "variant_id": "V1_full",
+  "variant_name": "Full FedProto (proposed)",
+  "distribution_label": "non-IID (\u03b1=10.0)",
+  "alpha_display": "10.0",
+  "config": {
+    "dataset": "toniot",
+    "n_way": 9,
+    "k_shot": 5,
+    "num_rounds": 10,
+    "num_clients": 5,
+    "meta_epochs": 15,
+    "dirichlet_alpha": 10.0,
+    "zero_day_attack": "mitm",
+    "trans_iterations": 3,
+    "tau_zd_used": 0.0280049629509449,
+    "tau_conf_used": 0.5428235530853271,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 20,
+    "sequence_length": 3,
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 38,
+    "data_distribution": "non_iid"
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.5413830280303955,
+    "p25": 0.5414490699768066,
+    "p50": 0.5425163507461548,
+    "p65": 0.5428235530853271,
+    "p75": 0.5428938269615173,
+    "p95": 0.5434229969978333,
+    "mean": 0.5413548350334167,
+    "dist_p90": 0.027454696595668793,
+    "dist_p95": 0.0280049629509449,
+    "dist_mean": 0.016728287562727928
+  },
+  "results": {
+    "overall_accuracy": 0.9974767311766526,
+    "precision": 0.9972586523784306,
+    "recall": 0.9994380443944928,
+    "f1": 0.9983471589845943,
+    "mcc": 0.9930273617213969,
+    "confusion_matrix": [
+      [
+        9890,
+        88
+      ],
+      [
+        18,
+        32013
+      ]
+    ],
+    "zero_day_detection_rate": 0.8454106280193237,
+    "zero_day_false_alarm": 0.05069135448064686,
+    "normal_accuracy": 0.991180597314091,
+    "known_attack_recall": 0.9997171945701357,
+    "mean_confidence": 0.5411441326141357,
+    "n_zero_day_pred": 2294,
+    "n_test_samples": 42009
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 2,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 3,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 4,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 5,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 6,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 7,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 8,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 9,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 10,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      }
+    ]
+  }
+}

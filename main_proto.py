@@ -25,15 +25,22 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
+import torch._dynamo
+
+# Disable TorchDynamo/inductor so we don't require Triton or FX compilation.
+torch._dynamo.config.disable = True
+torch._dynamo.config.suppress_errors = True
 from sklearn.preprocessing import StandardScaler, LabelEncoder
 from sklearn.metrics import (
     accuracy_score, f1_score, precision_score,
-    recall_score, matthews_corrcoef,
+    recall_score,
     confusion_matrix,
 )
 
 # ── Config & new modules (no old code touched) ────────────────────────────────
 from config_proto import ProtoConfig, proto_config as cfg
+from data_loaders.toniot_loader import load_toniot_data
+from data_loaders.botiot_loader import load_botiot_data
 from models.proto_transductive_model import (
     ProtoEncoder,
     create_proto_episodes,
@@ -169,10 +176,13 @@ def split_clients_dirichlet(
     alpha: float,
     zero_day_label: int,
     seed: int = 42,
+    min_samples_per_class: int = 1,
 ):
     """
     Dirichlet non-IID split across clients.
     Zero-day samples are removed from all shards (test-only by design).
+    Ensures each client gets at least min_samples_per_class samples of each class
+    (so Normal is always present for episode creation); remainder is split by Dirichlet.
     """
     rng = np.random.default_rng(seed)
 
@@ -188,10 +198,29 @@ def split_clients_dirichlet(
     for cls in classes:
         cls_idx = np.where(labels == cls)[0]
         rng.shuffle(cls_idx)
-        proportions = rng.dirichlet(alpha=np.full(n_clients, alpha))
-        splits = (np.cumsum(proportions) * len(cls_idx)).astype(int)[:-1]
-        for c, chunk in enumerate(np.split(cls_idx, splits)):
-            client_indices[c].extend(chunk.tolist())
+        N = len(cls_idx)
+
+        if N < n_clients * min_samples_per_class:
+            # Not enough to guarantee min per client: split as evenly as possible
+            base, extra = divmod(N, n_clients)
+            sizes = [base + (1 if c < extra else 0) for c in range(n_clients)]
+            offset = 0
+            for c in range(n_clients):
+                client_indices[c].extend(cls_idx[offset : offset + sizes[c]].tolist())
+                offset += sizes[c]
+        else:
+            # Reserve min_samples_per_class for each client, split rest by Dirichlet
+            reserved = n_clients * min_samples_per_class
+            for c in range(n_clients):
+                client_indices[c].extend(cls_idx[c * min_samples_per_class : (c + 1) * min_samples_per_class].tolist())
+            remainder_idx = cls_idx[reserved:]
+            rng.shuffle(remainder_idx)
+            n_remain = len(remainder_idx)
+            if n_remain > 0:
+                proportions = rng.dirichlet(alpha=np.full(n_clients, alpha))
+                splits = (np.cumsum(proportions) * n_remain).astype(int)[:-1]
+                for c, chunk in enumerate(np.split(remainder_idx, splits)):
+                    client_indices[c].extend(chunk.tolist())
 
     shards = []
     for c in range(n_clients):
@@ -199,7 +228,51 @@ def split_clients_dirichlet(
         shards.append((data_x[idx], data_y[idx]))
         logger.info(
             f"  Client {c}: {len(idx)} samples | "
-            f"classes {data_y[idx].unique().tolist()}"
+            f"classes {sorted(data_y[idx].unique().tolist())}"
+        )
+    return shards
+
+
+def split_clients_iid(
+    data_x: torch.Tensor,
+    data_y: torch.Tensor,
+    n_clients: int,
+    zero_day_label: int,
+    seed: int = 42,
+):
+    """
+    Stratified IID split: each client gets ~1/n_clients of each class.
+    Zero-day samples are removed from all shards (test-only by design).
+    """
+    rng = np.random.default_rng(seed)
+
+    keep_mask = data_y != zero_day_label
+    data_x    = data_x[keep_mask]
+    data_y    = data_y[keep_mask]
+
+    labels  = data_y.numpy()
+    classes = np.unique(labels)
+
+    client_indices = [[] for _ in range(n_clients)]
+    for cls in classes:
+        cls_idx = np.where(labels == cls)[0]
+        rng.shuffle(cls_idx)
+        # Split this class's indices as evenly as possible across clients
+        n = len(cls_idx)
+        base, extra = divmod(n, n_clients)
+        sizes = [base + (1 if c < extra else 0) for c in range(n_clients)]
+        offset = 0
+        for c in range(n_clients):
+            client_indices[c].extend(cls_idx[offset : offset + sizes[c]].tolist())
+            offset += sizes[c]
+
+    shards = []
+    for c in range(n_clients):
+        idx = torch.tensor(client_indices[c], dtype=torch.long)
+        shards.append((data_x[idx], data_y[idx]))
+        logger.info(
+            f"  Client {c}: {len(idx)} samples | "
+            f"classes {sorted(data_y[idx].unique().tolist())}"
         )
     return shards
 
@@ -302,32 +375,58 @@ def calibrate_thresholds(
         idx   = torch.randperm(len(all_x))[:max_samples]
         all_x = all_x[idx]
 
-    # Build prototypes for calibration
+    # Build prototypes for calibration.
+    # IMPORTANT: must use the SAME prototype geometry as transductive_inference
+    # Phase 1 (protos_init), which combines FL prototypes with the support mean:
+    #   combined = F.normalize(fl_proto + support_mean, dim=-1)
+    # Using pure FL prototypes here (as before) created a geometry mismatch:
+    # τ_zd was calibrated on distances to pure FL protos but applied to distances
+    # from protos_init (FL + support mean), causing FA drift between V1 and V2.
     with torch.autocast(device_type='cuda', dtype=amp_dtype, enabled=use_amp):
+        support_emb_c = encoder(support_x.to(device)).float()   # always needed
         if init_prototypes is not None:
-            # Use FL training prototypes — same space as will be used at inference
+            # Mirror Phase 1 of transductive_inference exactly
             classes_list = sorted(init_prototypes.keys())
-            proto_list   = [F.normalize(init_prototypes[c].to(device), dim=-1)
-                            for c in classes_list]
-            protos       = torch.stack(proto_list).float()   # (C, D) in FP32
+            proto_list   = []
+            for cls in classes_list:
+                fl_proto = F.normalize(init_prototypes[cls].to(device), dim=-1)  # (D,)
+                s_mask   = support_y.to(device) == cls
+                if s_mask.sum() > 0:
+                    s_mean   = support_emb_c[s_mask].mean(dim=0)       # (D,)
+                    combined = F.normalize(fl_proto + s_mean, dim=-1)
+                else:
+                    combined = fl_proto
+                proto_list.append(combined)
+            protos = torch.stack(proto_list).float()                    # (C, D) FP32
         else:
             # Fall back to support-set prototypes
-            support_emb = encoder(support_x.to(device)).float()
-            protos, _   = compute_prototypes(support_emb, support_y.to(device))
+            protos, _ = compute_prototypes(support_emb_c, support_y.to(device))
 
-    # Confidence of each training sample (batched for memory efficiency)
+    # Compute softmax confidence AND min L2 distance for each training sample
     conf_list = []
+    dist_list = []
     for i in range(0, len(all_x), 512):
         batch = all_x[i:i + 512].to(device, non_blocking=True)
         with torch.autocast(device_type='cuda', dtype=amp_dtype, enabled=use_amp):
             emb = encoder(batch).float()
-        d   = torch.cdist(emb, protos) ** 2
-        p   = F.softmax(-d, dim=1)
+        d_raw = torch.cdist(emb, protos)               # (B, C) raw L2 distances
+        p     = F.softmax(-(d_raw ** 2), dim=1)
         conf_list.append(p.max(dim=1).values.cpu())
-    conf = torch.cat(conf_list)
+        dist_list.append(d_raw.min(dim=1).values.cpu())
+    conf      = torch.cat(conf_list)
+    min_dists = torch.cat(dist_list)
 
-    tau_zd   = float(torch.quantile(conf, target_fpr).item())
-    tau_conf = float(torch.quantile(conf, 0.65).item())   # top-35% included
+    # τ_conf: from softmax confidence — selects top-35% most confident for
+    # transductive prototype refinement (unchanged from before)
+    tau_conf = float(torch.quantile(conf, 0.65).item())
+
+    # τ_zd: from min L2 distance to nearest prototype.
+    # ZD = sample is far from ALL known-class prototypes.
+    # τ_zd = (1 - target_fpr)-th percentile of training min-distances:
+    #   only the top FPR% furthest training samples exceed τ_zd → FPR% false alarm.
+    # Raw L2 distance has much wider dynamic range than softmax (not compressed
+    # to [1/C, 1]), giving a cleaner separation between known and novel samples.
+    tau_zd = float(torch.quantile(min_dists, 1.0 - target_fpr).item())
 
     percentiles = {
         'p05':  float(torch.quantile(conf, 0.05).item()),
@@ -337,6 +436,10 @@ def calibrate_thresholds(
         'p75':  float(torch.quantile(conf, 0.75).item()),
         'p95':  float(torch.quantile(conf, 0.95).item()),
         'mean': float(conf.mean().item()),
+        # Distance statistics (for τ_zd calibration diagnostics)
+        'dist_p90':  float(torch.quantile(min_dists, 0.90).item()),
+        'dist_p95':  float(torch.quantile(min_dists, 0.95).item()),
+        'dist_mean': float(min_dists.mean().item()),
     }
 
     logger.info(f"  Known-class confidence distribution (N={len(conf)}):")
@@ -345,9 +448,14 @@ def calibrate_thresholds(
         f"p50={percentiles['p50']:.4f}  p75={percentiles['p75']:.4f}  "
         f"p95={percentiles['p95']:.4f}  mean={percentiles['mean']:.4f}"
     )
+    logger.info(f"  Known-class min-distance distribution:")
+    logger.info(
+        f"    p90={percentiles['dist_p90']:.4f}  p95={percentiles['dist_p95']:.4f}  "
+        f"mean={percentiles['dist_mean']:.4f}"
+    )
     logger.info(
         f"  τ_zd   = {tau_zd:.4f}  "
-        f"(≤{target_fpr:.0%} of training samples flagged as zero-day)"
+        f"(distance-based: ≤{target_fpr:.0%} of training samples exceed threshold)"
     )
     logger.info(
         f"  τ_conf = {tau_conf:.4f}  "
@@ -366,7 +474,7 @@ def evaluate(
     confidences:   torch.Tensor,
     zero_day_mask: torch.Tensor,
     true_y:        torch.Tensor,   # original multiclass UNSW-NB15 labels
-    zero_day_label: int,
+    zero_day_labels_set: set,
 ):
     """
     Compute binary + zero-day specific metrics.
@@ -380,7 +488,7 @@ def evaluate(
     gt_binary = (c != 0).astype(int)
     pd_binary  = (p != 0).astype(int)   # zero-day pred counted as attack
 
-    gt_zd = (c == zero_day_label)
+    gt_zd = np.isin(c, list(zero_day_labels_set))
     pd_zd = zero_day_mask.numpy()
 
     results = {}
@@ -390,7 +498,6 @@ def evaluate(
     results['precision']        = precision_score(gt_binary, pd_binary, zero_division=0)
     results['recall']           = recall_score(gt_binary, pd_binary, zero_division=0)
     results['f1']               = f1_score(gt_binary, pd_binary, zero_division=0)
-    results['mcc']              = matthews_corrcoef(gt_binary, pd_binary)
     results['confusion_matrix'] = confusion_matrix(gt_binary, pd_binary).tolist()
 
     # ── Zero-day specific ─────────────────────────────────────────────────────
@@ -401,17 +508,9 @@ def evaluate(
         results['zero_day_false_alarm']    = float(
             (pd_zd & ~gt_zd).sum() / (~gt_zd).sum()
         ) if (~gt_zd).sum() > 0 else 0.0
-        results['zero_day_precision']      = precision_score(
-            gt_zd.astype(int), pd_zd.astype(int), zero_division=0
-        )
-        results['zero_day_f1']             = f1_score(
-            gt_zd.astype(int), pd_zd.astype(int), zero_division=0
-        )
     else:
         results['zero_day_detection_rate'] = None
         results['zero_day_false_alarm']    = None
-        results['zero_day_precision']      = None
-        results['zero_day_f1']             = None
 
     # ── Normal traffic ────────────────────────────────────────────────────────
     normal_mask = (c == 0)
@@ -421,7 +520,7 @@ def evaluate(
     )
 
     # ── Known attack recall ───────────────────────────────────────────────────
-    known_attack_mask = (c != 0) & (c != zero_day_label)
+    known_attack_mask = (c != 0) & ~np.isin(c, list(zero_day_labels_set))
     results['known_attack_recall'] = (
         float((pd_binary[known_attack_mask] == 1).sum() / known_attack_mask.sum())
         if known_attack_mask.sum() > 0 else None
@@ -441,16 +540,12 @@ def print_results(results: dict, label: str = ""):
     print(f"  RESULTS {label}")
     print(sep)
     fmt = lambda v, pct=True: (f"{v*100:.2f}%" if pct else f"{v:.4f}") if v is not None else "N/A"
-    print(f"  Overall Accuracy       : {fmt(results['overall_accuracy'])}")
+    print(f"  Accuracy               : {fmt(results['overall_accuracy'])}")
     print(f"  Precision              : {fmt(results['precision'])}")
     print(f"  Recall                 : {fmt(results['recall'])}")
     print(f"  F1-Score               : {fmt(results['f1'])}")
-    print(f"  MCC                    : {fmt(results['mcc'], pct=False)}")
-    print(f"  Normal Accuracy        : {fmt(results['normal_accuracy'])}")
-    print(f"  Known Attack Recall    : {fmt(results['known_attack_recall'])}")
     print(f"  Zero-Day Detection     : {fmt(results['zero_day_detection_rate'])}")
     print(f"  Zero-Day False Alarm   : {fmt(results['zero_day_false_alarm'])}")
-    print(f"  Zero-Day Precision     : {fmt(results['zero_day_precision'])}")
     print(f"  Mean Confidence        : {fmt(results['mean_confidence'], pct=False)}")
     print(f"  # Zero-Day Predicted   : {results['n_zero_day_pred']}")
     print(f"  # Test Samples         : {results['n_test_samples']}")
@@ -476,15 +571,38 @@ def main():
     logger.info("=" * 60)
 
     # ── 1. Preprocess data ────────────────────────────────────────────────────
-    logger.info("\n[1/5] Loading and preprocessing UNSW-NB15 ...")
-    X_train, y_train, X_test, y_test, input_dim = load_and_preprocess_data(
-        train_path      = cfg.data_path,
-        test_path       = cfg.test_path,
-        attack_types    = cfg.attack_types,
-        sequence_length = cfg.sequence_length,
-        stride          = cfg.sequence_stride,
-        seed            = cfg.seed,
-    )
+    if cfg.dataset == 'toniot':
+        logger.info("\n[1/5] Loading and preprocessing TON IoT ...")
+        X_train, y_train, X_test, y_test, input_dim = load_toniot_data(
+            data_path       = cfg.toniot_path,
+            attack_types    = cfg.attack_types,
+            sequence_length = cfg.sequence_length,
+            stride          = cfg.sequence_stride,
+            seed            = cfg.seed,
+        )
+    elif cfg.dataset == 'botiot':
+        logger.info("\n[1/5] Loading and preprocessing BoT-IoT (10-best feature mode) ...")
+        X_train, y_train, X_test, y_test, input_dim = load_botiot_data(
+            mode                     = '10best',
+            data_path                = cfg.botiot_path,
+            attack_types             = cfg.attack_types,
+            sequence_length          = cfg.sequence_length,
+            stride                   = cfg.sequence_stride,
+            seed                     = cfg.seed,
+            max_samples_per_majority = cfg.botiot_max_samples_per_majority,
+            max_zeroday_samples      = cfg.botiot_max_samples_per_majority,
+            zero_day_labels          = cfg.zero_day_labels_set,
+        )
+    else:
+        logger.info("\n[1/5] Loading and preprocessing UNSW-NB15 ...")
+        X_train, y_train, X_test, y_test, input_dim = load_and_preprocess_data(
+            train_path      = cfg.data_path,
+            test_path       = cfg.test_path,
+            attack_types    = cfg.attack_types,
+            sequence_length = cfg.sequence_length,
+            stride          = cfg.sequence_stride,
+            seed            = cfg.seed,
+        )
 
     # Dynamically update config with actual input_dim (in case it differs from default)
     if input_dim != cfg.input_dim:
@@ -496,16 +614,26 @@ def main():
 
     logger.info(f"Train : {X_train.shape}  |  Test : {X_test.shape}")
 
-    # ── 2. Non-IID client shards ──────────────────────────────────────────────
-    logger.info(f"\n[2/5] Splitting into {cfg.num_clients} non-IID client shards "
-                f"(Dirichlet α={cfg.dirichlet_alpha}) ...")
-    shards = split_clients_dirichlet(
-        X_train, y_train,
-        n_clients      = cfg.num_clients,
-        alpha          = cfg.dirichlet_alpha,
-        zero_day_label = cfg.zero_day_label,
-        seed           = cfg.seed,
-    )
+    # ── 2. Client shards (IID or non-IID) ──────────────────────────────────────
+    dist = getattr(cfg, 'data_distribution', 'non_iid')
+    if dist == 'iid':
+        logger.info(f"\n[2/5] Splitting into {cfg.num_clients} IID client shards (stratified) ...")
+        shards = split_clients_iid(
+            X_train, y_train,
+            n_clients      = cfg.num_clients,
+            zero_day_label = cfg.zero_day_label,
+            seed           = cfg.seed,
+        )
+    else:
+        logger.info(f"\n[2/5] Splitting into {cfg.num_clients} non-IID client shards "
+                    f"(Dirichlet α={cfg.dirichlet_alpha}) ...")
+        shards = split_clients_dirichlet(
+            X_train, y_train,
+            n_clients      = cfg.num_clients,
+            alpha          = cfg.dirichlet_alpha,
+            zero_day_label = cfg.zero_day_label,
+            seed           = cfg.seed,
+        )
 
     clients = [
         FedProtoClient(
@@ -597,11 +725,11 @@ def main():
 
     # ── Evaluate ──────────────────────────────────────────────────────────────
     results = evaluate(
-        preds          = preds,
-        confidences    = confidences,
-        zero_day_mask  = zero_day_mask,
-        true_y         = query_y,
-        zero_day_label = cfg.zero_day_label,
+        preds               = preds,
+        confidences         = confidences,
+        zero_day_mask       = zero_day_mask,
+        true_y              = query_y,
+        zero_day_labels_set = cfg.zero_day_labels_set,
     )
 
     print_results(results, label="— Federated Transductive Prototypical Network")
@@ -613,6 +741,7 @@ def main():
     with open(results_path, "w") as f:
         json.dump({
             'config': {
+                'dataset': cfg.dataset,
                 'n_way': cfg.n_way, 'k_shot': cfg.k_shot,
                 'num_rounds': cfg.num_rounds, 'num_clients': cfg.num_clients,
                 'meta_epochs': cfg.meta_epochs, 'dirichlet_alpha': cfg.dirichlet_alpha,
@@ -623,6 +752,11 @@ def main():
                 'tau_zd_config':   cfg.zero_day_thresh,
                 'tau_conf_config': cfg.trans_confidence_thresh,
                 'calibrated': cfg.calibrate_thresh,
+                'calibrate_target_fpr': cfg.calibrate_target_fpr,
+                'inference_k_shot': cfg.inference_k_shot,
+                'sequence_length': cfg.sequence_length,
+                'n_episodes': cfg.n_episodes,
+                'learning_rate': cfg.learning_rate,
                 'input_dim': input_dim,
             },
             'calib_confidence_percentiles': calib_percentiles,

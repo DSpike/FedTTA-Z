@@ -1,0 +1,77 @@
+{
+  "ablation": "component",
+  "variant_id": "V4_central",
+  "variant_name": "Centralized Training",
+  "distribution_label": null,
+  "alpha_display": null,
+  "config": {
+    "dataset": "botiot",
+    "n_way": 3,
+    "k_shot": 5,
+    "num_rounds": 1,
+    "num_clients": 1,
+    "meta_epochs": 150,
+    "dirichlet_alpha": 10.0,
+    "zero_day_attack": "Reconnaissance",
+    "trans_iterations": 3,
+    "tau_zd_used": 0.4765379726886749,
+    "tau_conf_used": 0.900787889957428,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 5,
+    "sequence_length": 1,
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 10,
+    "data_distribution": "non_iid",
+    "centralized": true
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.7835045456886292,
+    "p25": 0.8913127779960632,
+    "p50": 0.898857593536377,
+    "p65": 0.900787889957428,
+    "p75": 0.9025611281394958,
+    "p95": 0.9236183762550354,
+    "mean": 0.8859863877296448,
+    "dist_p90": 0.2912641763687134,
+    "dist_p95": 0.4765379726886749,
+    "dist_mean": 0.15338821709156036
+  },
+  "results": {
+    "overall_accuracy": 0.7811071222024596,
+    "precision": 0.999986012812264,
+    "recall": 0.780900471862985,
+    "f1": 0.8769672362400794,
+    "confusion_matrix": [
+      [
+        90,
+        1
+      ],
+      [
+        20059,
+        71493
+      ]
+    ],
+    "zero_day_detection_rate": 0.32780351770931687,
+    "zero_day_false_alarm": 0.05525846702317291,
+    "normal_accuracy": 0.989010989010989,
+    "known_attack_recall": 0.997872340425532,
+    "mean_confidence": 0.8421360850334167,
+    "n_zero_day_pred": 29888,
+    "n_test_samples": 91643
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 1,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      }
+    ]
+  }
+}

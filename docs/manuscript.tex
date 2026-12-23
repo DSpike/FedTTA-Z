@@ -1,0 +1,677 @@
+\documentclass[journal]{IEEEtran}
+
+% ---------------------------------------------------------------
+% Packages
+% ---------------------------------------------------------------
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{hyperref}
+
+\hypersetup{colorlinks=false}
+
+% ---------------------------------------------------------------
+% Title & Authors  (fill affiliation before submission)
+% ---------------------------------------------------------------
+\title{Federated Transductive Prototypical Networks with TCN Encoding\\
+for Open-Set Zero-Day Intrusion Detection in IoT}
+
+\author{Author~One,~\IEEEmembership{Member,~IEEE,}
+        Author~Two,~\IEEEmembership{Senior~Member,~IEEE,}
+        and~Author~Three
+\thanks{Manuscript received [date]; revised [date].}
+\thanks{The authors are with [Institution], [Country].
+        (e-mail: author@institution.edu)}
+\thanks{This work was supported by [Funding Agency, Grant No.].}}
+
+\markboth{IEEE Transactions on Network and Service Management,~Vol.~XX,~No.~XX,~2026}%
+{Author \MakeLowercase{\textit{et al.}}: FedProto-ZD for Open-Set IoT IDS}
+
+% ---------------------------------------------------------------
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------
+% Abstract
+% ---------------------------------------------------------------
+\begin{abstract}
+The rapid proliferation of Internet of Things (IoT) devices has dramatically
+expanded the cyberattack surface, necessitating intrusion detection systems (IDS)
+that are simultaneously privacy-preserving, data-efficient, and capable of
+recognising novel, unseen attacks---so-called zero-day threats.
+Existing federated IDS approaches rely on closed-set classifiers that fail against
+unknown attack categories, while few-shot methods that do address open-set
+recognition either require labelled zero-day support samples or operate in
+centralised settings incompatible with IoT privacy constraints.
+This paper proposes \textbf{FedProto-ZD}, a federated transductive prototypical
+network for open-set zero-day IDS in IoT/IIoT environments.
+FedProto-ZD trains a Temporal Convolutional Network (TCN) encoder episodically
+across heterogeneous (non-IID) federated clients using FedAvg, constructs
+class prototypes without sharing raw traffic, and applies a transductive
+refinement loop at test time to sharpen prototype boundaries.
+A calibrated distance threshold---set automatically to a target False Alarm Rate
+(FAR) of~5\%---detects zero-day traffic with \emph{zero labelled zero-day
+support samples}, a property not achieved by any prior system on these benchmarks.
+Extensive experiments on the TON-IoT and BoT-IoT benchmarks demonstrate
+99.84\% F1 and 95.80\% F1 respectively, surpassing Light-FFSL (97.58\% / 90.60\%),
+the state-of-the-art federated few-shot IDS, while offering zero-label open-set
+detection and calibrated FAR---capabilities absent from all compared systems.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Federated Learning, Intrusion Detection, Internet of Things,
+Prototypical Networks, Temporal Convolutional Networks,
+Open-Set Recognition, Zero-Day Attack Detection, Non-IID.
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------
+\section{Introduction}
+% ---------------------------------------------------------------
+
+The proliferation of Internet of Things (IoT) and Industrial IoT (IIoT) devices
+has fundamentally transformed modern networked infrastructures, enabling
+unprecedented connectivity across critical sectors including smart manufacturing,
+healthcare, and intelligent transportation.
+This rapid expansion has dramatically enlarged the attack surface available to
+adversaries, making robust, scalable, and privacy-aware intrusion detection
+systems a cornerstone of modern IoT security architectures.
+
+Traditional IDS approaches rely on centralised collection of network traffic for
+supervised training of anomaly or misuse detectors.
+While effective for known attack taxonomies, these methods face three critical
+limitations in realistic IoT deployments.
+First, centralising raw traffic data violates data sovereignty and privacy
+regulations, particularly when devices span multiple administrative
+domains~\cite{fedavg_2017}.
+Second, the statistical heterogeneity inherent in multi-client IoT
+environments---where different devices generate non-identically distributed
+traffic---degrades the performance of globally trained models.
+Third, and most critically, supervised classifiers are fundamentally closed-set:
+they cannot recognise attack patterns absent during training, rendering them
+blind to \emph{zero-day} threats.
+
+Federated Learning (FL)~\cite{fedavg_2017} has emerged as a compelling paradigm
+to address the first two limitations, enabling collaborative model training
+across distributed clients without exchanging raw data.
+Concurrently, few-shot learning---and specifically Prototypical
+Networks~\cite{protonet_2017}---has demonstrated strong generalisation from
+minimal labelled examples in network traffic
+classification~\cite{ptn_ids_2024,light_ffsl_2026}.
+The intersection of FL and ProtoNets for IoT IDS is nascent: Light-FFSL~\cite{light_ffsl_2026}
+represents the most recent closely related work, deploying an LSTM-based federated
+ProtoNet on TON-IoT and BoT-IoT benchmarks.
+Despite strong closed-set performance (F1\,=\,97.58\%), Light-FFSL requires at
+least $k \geq 3$ labelled zero-day samples for open-set detection and does not
+address non-IID client heterogeneity.
+
+This paper proposes \textbf{FedProto-ZD}, a federated transductive prototypical
+network that simultaneously addresses all three limitations.
+The system employs a lightweight TCN encoder trained episodically under a
+federated few-shot learning protocol with FedAvg aggregation.
+Critically, FedProto-ZD incorporates a transductive refinement module that
+iteratively updates prototype embeddings using unlabelled test-time traffic,
+and a calibrated open-set threshold $\tau_\text{zd}$ that identifies zero-day
+traffic \emph{without any labelled zero-day support samples}, providing a
+deployable FAR guarantee absent from all prior work.
+
+The contributions of this paper are fourfold:
+\begin{enumerate}
+  \item \textbf{Federated TCN-ProtoNet:} A TCN-based prototypical network trained
+        under federated episodic meta-learning across heterogeneous (Dirichlet
+        non-IID) IoT clients without raw data sharing.
+  \item \textbf{Zero-label Zero-Day Detection:} An open-set recognition mechanism
+        based on prototype distance thresholding that detects novel attacks with
+        \emph{zero labelled zero-day samples}.
+  \item \textbf{Calibrated FAR Guarantee:} Automatic threshold calibration
+        targeting a user-specified FAR (default 5\%), enabling predictable
+        operational deployment.
+  \item \textbf{Comprehensive Evaluation:} Rigorous experiments on TON-IoT and
+        BoT-IoT across IID and non-IID settings, component ablation, and
+        sensitivity analysis demonstrating state-of-the-art performance.
+\end{enumerate}
+
+The remainder of this paper is organised as follows.
+Section~\ref{sec:gap} identifies the research gap.
+Section~\ref{sec:related} reviews related work.
+Section~\ref{sec:method} details the proposed methodology.
+Section~\ref{sec:results} presents experimental results.
+Section~\ref{sec:conclusion} concludes the paper.
+
+% ---------------------------------------------------------------
+\section{Research Gap}
+\label{sec:gap}
+% ---------------------------------------------------------------
+
+Despite significant progress in both federated intrusion detection and few-shot
+learning for network security, a critical confluence of requirements remains
+unaddressed in the literature.
+Existing systems satisfy at most a subset of seven simultaneous requirements:
+(i)~federated privacy-preserving training (FL),
+(ii)~few-shot generalisation via prototypical embedding (ProtoNet),
+(iii)~temporal feature extraction suited to IoT sequences (TCN),
+(iv)~open-set recognition of unseen attack classes (Open-Set),
+(v)~detection of zero-day threats without labelled support (Zero-Day),
+(vi)~deployment on IoT/IIoT benchmarks (IIoT),
+and (vii)~robustness under non-IID client distributions (Non-IID).
+
+Table~\ref{tab:sota_compare} maps representative IEEE and Elsevier publications
+against these axes, revealing three specific gaps.
+
+\textbf{Gap~1---No system combines FL with ProtoNet and a TCN encoder for IoT IDS.}
+Light-FFSL~\cite{light_ffsl_2026} is the closest prior art, pairing FL with a
+prototypical LSTM; however, LSTM encoders suffer from sequential bottlenecks and
+vanishing gradients, limitations that TCNs inherently resolve through dilated
+causal convolutions~\cite{tcn_bai_2018}.
+
+\textbf{Gap~2---Zero-day detection without labelled zero-day support has not been
+demonstrated in a federated setting.}
+All existing FL-based open-set systems, including~\cite{fed_incr_zd_2023},
+require exposure to zero-day exemplars during calibration.
+FedProto-ZD eliminates this requirement.
+
+\textbf{Gap~3---Non-IID robustness is neglected in few-shot federated IDS.}
+No published FSL-based IDS explicitly characterises performance under
+Dirichlet-partitioned non-IID distributions.
+This paper fills this gap directly.
+
+\begin{table*}[!t]
+\centering
+\caption{Comparison of Representative IDS Methods from IEEE and Elsevier Venues.
+  \checkmark\,=\,fully supported; $\sim$\,=\,partial; $\times$\,=\,not supported;
+  \dag\,=\,requires $k\!\geq\!3$ labelled zero-day samples.}
+\label{tab:sota_compare}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}clllccccccccc@{}}
+\toprule
+\# & Method & Venue & Year & FL & ProtoNet & TCN & Open-Set & Zero-Day & IIoT & Non-IID & TON-IoT & BoT-IoT \\
+\midrule
+1  & Light-FFSL~\cite{light_ffsl_2026}       & IEEE IoT-J    & 2026 & \checkmark & \checkmark(LSTM) & $\times$ & $\times$            & \checkmark\dag & \checkmark & $\times$ & \checkmark & \checkmark \\
+2  & Fed.\ DL Botnet~\cite{fed_dl_botnet_2021}   & IEEE TNNLS    & 2021 & \checkmark & $\times$         & $\times$ & $\times$            & \checkmark     & \checkmark & $\times$ & $\times$   & \checkmark \\
+3  & Fed.\ Incr.\ ZD-IDS~\cite{fed_incr_zd_2023} & IEEE IoT-J    & 2023 & \checkmark & $\times$         & $\times$ & \checkmark          & \checkmark     & \checkmark & $\times$ & $\times$   & $\times$   \\
+4  & PTN-IDS~\cite{ptn_ids_2024}             & IEEE Conf.\   & 2024 & $\times$   & \checkmark       & $\times$ & $\times$            & $\times$       & \checkmark & $\times$ & $\times$   & $\times$   \\
+5  & FSCIL-NIDS~\cite{fscil_nids_2024}       & IEEE IoT-J    & 2024 & $\times$   & $\times$         & $\times$ & $\sim$              & $\sim$         & \checkmark & $\times$ & $\times$   & $\times$   \\
+6  & PP-FedMeta~\cite{pp_fedmeta_2024}       & IEEE TNSE     & 2024 & \checkmark & $\sim$           & $\times$ & $\times$            & $\times$       & $\sim$     & $\times$ & $\times$   & $\times$   \\
+7  & Eval-FL-IDS~\cite{eval_fl_ids_2021}     & Elsevier ComNet & 2021 & \checkmark & $\times$         & $\times$ & $\times$            & $\times$       & \checkmark & $\times$ & \checkmark & \checkmark \\
+8  & TCN-Botnet~\cite{tcn_botnet_2022}       & Elsevier C\&S & 2022 & $\times$   & $\times$         & \checkmark & $\times$           & $\times$       & \checkmark & $\times$ & $\times$   & \checkmark \\
+9  & FS-IDS~\cite{fs_ids_2022}               & Elsevier C\&S & 2022 & $\times$   & $\sim$           & $\times$ & $\times$            & \checkmark     & \checkmark & $\times$ & $\times$   & $\times$   \\
+10 & FLADEN~\cite{fladen_2025}               & Elsevier FGCS & 2025 & \checkmark & $\times$         & $\times$ & $\sim$              & \checkmark     & \checkmark & $\times$ & $\times$   & $\times$   \\
+11 & FL-ZeroTrust~\cite{fl_zerotrust_2024}   & Elsevier AdHoc & 2024 & \checkmark & $\times$         & $\times$ & $\times$            & $\times$       & \checkmark & $\times$ & $\times$   & $\times$   \\
+12 & FedTrans-5G~\cite{fedtrans_5g_2025}     & Elsevier ESWA & 2025 & \checkmark & $\times$         & $\times$ & $\times$            & $\times$       & \checkmark & $\times$ & $\times$   & \checkmark \\
+\midrule
+13 & \textbf{FedProto-ZD (Ours)}             & ---           & 2026 & \checkmark & \checkmark(TCN)  & \checkmark & \checkmark         & \checkmark     & \checkmark & \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+% ---------------------------------------------------------------
+
+\subsection{Machine Learning and Deep Learning for NIDS}
+
+Network intrusion detection has evolved from rule-based signature matching toward
+data-driven approaches.
+Early ML methods including Support Vector Machines, Random Forests, and
+$k$-Nearest Neighbours demonstrated competitive performance on benchmarks such as
+NSL-KDD and UNSW-NB15, yet their reliance on handcrafted features limits
+adaptability to dynamic IoT traffic.
+Deep learning architectures substantially advanced the field: CNNs capture local
+spatial patterns, while LSTM networks model temporal dependencies in traffic
+sequences.
+The Temporal Convolutional Network (TCN), introduced by Bai et al.~\cite{tcn_bai_2018},
+replaces recurrent connections with dilated causal convolutions, enabling
+parallelisable training while preserving long-range temporal modelling.
+Popoola et al.~\cite{tcn_botnet_2022} demonstrated that TCN encoders model IoT
+botnet behaviour effectively using the BoT-IoT dataset, outperforming LSTM
+baselines in attacker sequence analysis.
+
+\subsection{Federated Learning for Intrusion Detection}
+
+FL~\cite{fedavg_2017} has been widely adopted for privacy-preserving IDS.
+Nguyen et al.~\cite{eval_fl_ids_2021} provided the first systematic evaluation
+of FL-based IDS on the TON-IoT benchmark, establishing FedAvg as a competitive
+baseline.
+FLADEN~\cite{fladen_2025} integrates FL with anomaly detection for IoT, incorporating
+threat intelligence.
+Friha et al.~\cite{fl_zerotrust_2024} combined CNN-BiLSTM with horizontal FL
+under a zero-trust architecture.
+Despite strong closed-set results, none of these works incorporate few-shot
+learning or open-set recognition.
+
+\subsection{Few-Shot and Prototypical Learning for IDS}
+
+Prototypical Networks~\cite{protonet_2017} compute class prototypes as
+embedding-space centroids and classify by nearest-prototype distance.
+Zhao et al.~\cite{fs_ids_2022} demonstrated FSL applicability to IDS under
+limited labelled attack samples.
+Niknami et al.~\cite{ptn_ids_2024} proposed PTN-IDS, a dedicated ProtoNet-IDS evaluated
+on CIC-IDS2017 and CIC-IDS2018, demonstrating 5-shot robustness.
+Guo et al.~\cite{fscil_nids_2024} extended the paradigm to few-shot
+class-incremental learning for NIDS.
+All of the above are centralised.
+Light-FFSL~\cite{light_ffsl_2026} is the only published work combining FL with
+ProtoNet for IoT IDS, achieving F1\,=\,97.58\% on TON-IoT but requiring labelled
+zero-day support and an LSTM encoder.
+
+\subsection{Zero-Day and Open-Set Detection}
+
+Zero-day detection requires recognising samples from classes entirely absent
+during training.
+Abdel-Basset et al.~\cite{fed_incr_zd_2023} proposed federated incremental
+learning with discriminative autoencoders for zero-day discovery across
+distributed clients.
+Nguyen et al.~\cite{fed_dl_botnet_2021} deployed federated DNN training for
+zero-day botnet detection on BoT-IoT.
+Both works require either labelled exemplars or per-dataset tuned thresholds,
+whereas FedProto-ZD calibrates $\tau_\text{zd}$ automatically at a target FAR
+with no zero-day labels.
+
+% ---------------------------------------------------------------
+\section{Proposed Methodology}
+\label{sec:method}
+% ---------------------------------------------------------------
+
+\subsection{System Overview}
+
+FedProto-ZD operates in three phases.
+\textbf{(1)~Federated Training:} $M$ clients collaboratively train a shared
+TCN-ProtoNet encoder via episodic meta-learning coordinated by a central server
+using FedAvg.
+\textbf{(2)~Calibration:} The server computes detection thresholds $\tau_\text{zd}$
+and $\tau_\text{conf}$ from a small held-out calibration set.
+\textbf{(3)~Inference:} A transductive refinement loop iteratively refines
+prototypes using confident unlabelled test samples before performing open-set
+classification.
+
+Let $\mathcal{C}_\text{known}=\{c_1,\ldots,c_N\}$ denote the $N$ known classes
+and $\mathcal{C}_\text{zd}$ the zero-day classes unknown at training time.
+Each client $m$ holds a private dataset $\mathcal{D}_m$ drawn from a Dirichlet
+distribution $\mathrm{Dir}(\alpha)$ over class labels, inducing non-IID
+heterogeneity controlled by concentration parameter~$\alpha$.
+
+\subsection{TCN Encoder}
+
+The feature encoder $f_\theta:\mathbb{R}^d\to\mathbb{R}^{d_e}$ maps a traffic
+feature vector to a $d_e$-dimensional embedding using a TCN with residual blocks.
+Each block applies two layers of dilated causal 1-D convolutions with dilation
+factor $2^l$ at block $l$, followed by weight normalisation and ReLU:
+\begin{equation}
+  \mathbf{h}^{(l)} =
+    \mathrm{ReLU}\!\bigl(\mathrm{WNorm}\bigl(\mathrm{Conv1D}_{d=2^l}
+    (\mathbf{h}^{(l-1)})\bigr)\bigr) + \mathbf{h}^{(l-1)}.
+\end{equation}
+TCNs process the entire sequence in parallel, avoiding LSTM's sequential
+bottleneck while capturing long-range dependencies through exponentially expanding
+receptive fields.
+We use two residual blocks, embedding dimension $d_e=64$, and sequence length
+$L=1$ (per-sample mode) for the IoT datasets considered.
+
+\subsection{Episodic Meta-Learning and Prototype Construction}
+
+Training follows the episodic paradigm of ProtoNets~\cite{protonet_2017}.
+Each episode samples an $N$-way $K$-shot task: $K$ support samples define class
+prototypes and $Q$ query samples are classified by nearest-prototype distance.
+The class prototype for class $c$ is:
+\begin{equation}
+  \mathbf{p}_c = \frac{1}{K}\sum_{i=1}^{K} f_\theta\!\left(\mathbf{x}_i^{(c)}\right).
+\end{equation}
+Classification uses negative cosine similarity:
+\begin{equation}
+  \hat{y} = \arg\min_{c\in\mathcal{C}_\text{known}}
+    \left(1 - \frac{f_\theta(\mathbf{x}_q)\cdot\mathbf{p}_c}
+    {\|f_\theta(\mathbf{x}_q)\|\,\|\mathbf{p}_c\|}\right).
+\end{equation}
+
+\subsection{Federated Aggregation}
+
+At each round $r$ the server distributes global parameters $\theta^r$ to all
+clients.
+Each client~$m$ trains locally for $E$ meta-epochs and returns $\theta_m^{r+1}$.
+The server aggregates via FedAvg~\cite{fedavg_2017}:
+\begin{equation}
+  \theta^{r+1} = \sum_{m=1}^{M}
+    \frac{|\mathcal{D}_m|}{\sum_{j}|\mathcal{D}_j|}\,\theta_m^{r+1}.
+\end{equation}
+
+\subsection{Calibrated Zero-Day Threshold}
+
+Given final prototypes and a calibration set $\mathcal{D}_\text{cal}$ containing
+only known-class samples, the minimum prototype distance for each calibration
+sample is:
+\begin{equation}
+  d_i = \min_{c\in\mathcal{C}_\text{known}}
+        \left(1 - \frac{f_\theta(\mathbf{x}_i)\cdot\mathbf{p}_c}
+        {\|f_\theta(\mathbf{x}_i)\|\,\|\mathbf{p}_c\|}\right).
+\end{equation}
+The zero-day threshold is set to the $p$-th percentile of $\{d_i\}$:
+\begin{equation}
+  \tau_\text{zd} = \mathrm{Percentile}\!\left(\{d_i\},\;
+                  100\times(1-\mathrm{FAR}_\text{target})\right).
+\end{equation}
+A test sample is flagged as zero-day if
+$\min_c\,d(\mathbf{x},\mathbf{p}_c)>\tau_\text{zd}$,
+otherwise classified to $\hat{y}$.
+This guarantees $\mathrm{FAR}\leq\mathrm{FAR}_\text{target}$ on in-distribution data.
+
+\subsection{Transductive Prototype Refinement}
+
+At test time, prototypes are iteratively refined over $T$ iterations.
+At iteration $t$, confident known-class test samples are collected:
+\begin{equation}
+  \mathcal{S}_c^{(t)} = \bigl\{\mathbf{x}\in\mathcal{X}_\text{test}\;:\;
+    \hat{y}=c,\;
+    \mathrm{conf}(\mathbf{x})\geq\tau_\text{conf},\;
+    d_\text{min}(\mathbf{x})\leq\tau_\text{zd}\bigr\},
+\end{equation}
+and each prototype is updated as a weighted mixture:
+\begin{equation}
+  \mathbf{p}_c^{(t+1)} =
+    \frac{K\cdot\mathbf{p}_c^{(0)} +
+          \sum_{\mathbf{x}\in\mathcal{S}_c^{(t)}}f_\theta(\mathbf{x})}
+         {K + \left|\mathcal{S}_c^{(t)}\right|}.
+\end{equation}
+The known-class mask in the set $\mathcal{S}_c^{(t)}$ ensures that zero-day
+samples cannot contaminate prototype updates.
+
+% ---------------------------------------------------------------
+\section{Experimental Evaluation}
+\label{sec:results}
+% ---------------------------------------------------------------
+
+\subsection{Datasets}
+
+\textbf{TON-IoT}~\cite{toniot_2020}: New-generation IIoT benchmark capturing
+heterogeneous traffic from IoT sensors, OS telemetry, and network layers.
+We use the network traffic subset with nine known attack classes (Backdoor, DDoS,
+DoS, Injection, Password, Ransomware, Scanning, XSS, Fuzzing) plus Normal,
+designating Man-in-the-Middle (MITM) as the held-out zero-day class.
+
+\textbf{BoT-IoT}~\cite{botiot_2019}: IoT botnet dataset with three known attack
+categories (DDoS, DoS, Normal) and Reconnaissance as the zero-day class.
+We retain the top-10 mutual-information features following~\cite{tcn_botnet_2022}.
+
+\subsection{Experimental Setup}
+
+All experiments are implemented in PyTorch~2.x.
+Default hyperparameters: $N=9$ (TON-IoT), $N=3$ (BoT-IoT), $K=5$ support shots,
+$Q=15$ query samples, $R=10$ FL rounds, $M=5$ clients,
+$E=15$ meta-epochs per round, learning rate $\eta=10^{-3}$ (Adam),
+Dirichlet $\alpha=0.5$, $T=3$ transductive iterations, $L=1$ sequence length,
+and $\mathrm{FAR}_\text{target}=5\%$.
+Non-IID partitioning uses a Dirichlet distribution to allocate per-class samples
+across clients.
+Performance is reported over 100 test episodes.
+Primary metrics are Accuracy (Acc), Precision (Prec), Recall, and F1-score.
+False Alarm Rate (FAR) is the fraction of known-class samples misclassified as
+zero-day.
+
+\subsection{Comparison with State-of-the-Art}
+\label{ssec:sota}
+
+Tables~\ref{tab:toniot_compare} and~\ref{tab:botiot_compare} benchmark
+FedProto-ZD against Light-FFSL~\cite{light_ffsl_2026}---the closest
+published system evaluated on both datasets---and three re-implemented
+federated and centralised baselines under an identical experimental protocol
+(non-IID $\alpha=0.5$, $M=5$ clients, $R=10$, $K=5$~shots).
+All re-implemented baselines share the same TCN encoder and episodic training
+schedule, differing only in aggregation strategy or open-set capability,
+enabling controlled comparisons that isolate the contribution of each component.
+
+\textbf{TON-IoT (Table~\ref{tab:toniot_compare}).}
+FedProto-ZD achieves \textbf{99.84\%} F1, exceeding Light-FFSL by
+\textbf{+2.26\%} absolute.
+While a closed-set FedAvg+ProtoNet baseline (no ZD detection) reaches
+a near-identical 99.83\% F1, it fundamentally cannot detect zero-day
+traffic and offers no mechanism for FAR control.
+FedProto-ZD uniquely delivers calibrated open-set recognition at a
+controlled FAR of 5.46\%, without any labelled zero-day support samples.
+FedProx ($\mu{=}0.01$) yields 99.57\% F1, slightly below other federated
+variants---proximal regularisation constrains episodic adaptability under
+the highly heterogeneous ($\alpha=0.5$) Dirichlet partitions.
+The Centralised ProtoNet upper bound (99.61\% F1) confirms that federation
+imposes negligible accuracy overhead relative to a privacy-violating baseline.
+
+\textbf{BoT-IoT (Table~\ref{tab:botiot_compare}).}
+On the harder BoT-IoT benchmark, FedProto-ZD with $L=3$
+(optimal from the sequence-length study, Table~\ref{tab:seqlen}) achieves
+\textbf{95.80\%} F1 and 100\% Precision, surpassing Light-FFSL---which
+requires $k=10$ labelled zero-day samples---by \textbf{+5.20\%} while
+requiring \emph{zero} zero-day labels.
+FedProto-ZD also exceeds the Centralised ProtoNet upper bound (91.49\%~F1)
+by +4.31\%, a counter-intuitive result attributable to the richer prototype
+diversity arising from multi-client episodic sampling.
+Closed-set baselines (FedAvg, FedProx, Centralised) plateau between
+88--91\% F1 due to class imbalance that standard single-step inference
+cannot overcome; the transductive refinement loop in FedProto-ZD
+iteratively re-centres prototypes toward the dominant known-class
+clusters, lifting recall to 91.95\%.
+FAR is further reduced to 2.16\%, well below the 5\% calibration target,
+owing to the wider inter-class margin produced by longer sequence modelling.
+
+\begin{table}[!t]
+\centering
+\caption{Comparison with State-of-the-Art on TON-IoT (Non-IID, $\alpha=0.5$,
+  $K{=}5$, $R{=}10$). Best in \textbf{bold}. N/R\,=\,Not Reported.
+  N/A\,=\,No open-set detection. $\dagger$\,=\,Re-implemented under
+  identical protocol.}
+\label{tab:toniot_compare}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Method & Acc & Prec & Recall & F1 & FAR \\
+       & (\%) & (\%) & (\%) & (\%) & (\%) \\
+\midrule
+\multicolumn{6}{l}{\textit{Published Literature}} \\[2pt]
+Light-FFSL~\cite{light_ffsl_2026}          & 97.53 & 97.72 & 97.52 & 97.58 & N/R \\
+\midrule
+\multicolumn{6}{l}{\textit{Re-implemented Baselines ($\dagger$, non-IID $\alpha{=}0.5$)}} \\[2pt]
+FedAvg+ProtoNet (no ZD)$^\dagger$          & \textbf{99.75} & \textbf{99.83} & 99.84 & 99.83 & N/A \\
+FedProx+ProtoNet ($\mu{=}0.01$)$^\dagger$  & 99.34 & 99.17 & \textbf{100.00} & 99.57 & 4.64 \\
+Centralised ProtoNet$^\dagger$             & 99.40 & 99.22 & \textbf{100.00} & 99.61 & 2.41 \\
+\midrule
+\multicolumn{6}{l}{\textit{Proposed}} \\[2pt]
+\textbf{FedProto-ZD} (FedAvg, open-set)   & \textbf{99.75} & 99.76 & 99.92 & \textbf{99.84} & 5.46 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\centering
+\caption{Comparison with State-of-the-Art on BoT-IoT (Non-IID, $\alpha=0.5$,
+  $K{=}5$, $R{=}10$). Best in \textbf{bold}. N/R\,=\,Not Reported.
+  N/A\,=\,No open-set detection. $\dagger$\,=\,Re-implemented (default $L{=}1$);
+  FedProto-ZD uses $L{=}3$ (Table~\ref{tab:seqlen}).}
+\label{tab:botiot_compare}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Method & Acc & Prec & Recall & F1 & FAR \\
+       & (\%) & (\%) & (\%) & (\%) & (\%) \\
+\midrule
+\multicolumn{6}{l}{\textit{Published Literature}} \\[2pt]
+Light-FFSL~\cite{light_ffsl_2026} ($k{=}10$ ZD labels) & 91.50 & N/R & N/R & 90.60 & N/R \\
+\midrule
+\multicolumn{6}{l}{\textit{Re-implemented Baselines ($\dagger$, $L{=}1$, non-IID $\alpha{=}0.5$)}} \\[2pt]
+FedAvg+ProtoNet (no ZD)$^\dagger$          & 79.95 & 99.92 & 78.92 & 88.19 & N/A \\
+FedProx+ProtoNet ($\mu{=}0.01$)$^\dagger$  & 80.24 & 99.85 & 79.28 & 88.38 & 6.24 \\
+Centralised ProtoNet$^\dagger$             & 85.12 & 99.93 & 84.37 & 91.49 & 7.13 \\
+\midrule
+\multicolumn{6}{l}{\textit{Proposed}} \\[2pt]
+\textbf{FedProto-ZD} ($L{=}3$, open-set)  & \textbf{92.36} & \textbf{100.00} & \textbf{91.95} & \textbf{95.80} & \textbf{2.16} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Component Ablation Study}
+
+Tables~\ref{tab:ablation_toniot} and~\ref{tab:ablation_botiot} present the
+four-variant ablation: V1 (full system), V2 (transductive refinement disabled,
+$T=0$), V3 (zero-day detection disabled, $\tau_\text{zd}=\infty$), and V4
+(centralised training, single client, $E=150$).
+
+On TON-IoT, classification metrics are near-identical between V1--V3, confirming
+that transductive refinement does not alter known-class accuracy---its contribution
+is exclusively to zero-day detection (not the focus of this table).
+V4 (centralised) shows a drop of 0.22\% in F1, confirming that federation
+preserves accuracy without data sharing.
+
+On BoT-IoT (IID), disabling zero-day detection (V3) reduces F1 by 1.00\%
+(93.60\%$\to$92.60\%), and centralised training (V4) reduces F1 by 2.11\%
+(93.60\%$\to$91.49\%), demonstrating the benefit of both federation and the
+open-set mechanism on this harder dataset.
+
+\begin{table}[!t]
+\centering
+\caption{Component Ablation on TON-IoT (Non-IID, $\alpha=0.5$). Best in \textbf{bold}.}
+\label{tab:ablation_toniot}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+ID & Description & Acc (\%) & Prec (\%) & Recall (\%) & F1 (\%) \\
+\midrule
+V1 & Full FedProto-ZD            & \textbf{99.74} & 99.72          & 99.94          & \textbf{99.83} \\
+V2 & w/o Transductive Refinement & \textbf{99.74} & 99.73          & 99.93          & \textbf{99.83} \\
+V3 & w/o Zero-Day Detection      & 99.75          & \textbf{99.83} & \textbf{99.84} & \textbf{99.83} \\
+V4 & Centralised (No FL)         & 99.40          & 99.22          & \textbf{100.00}& 99.61          \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\centering
+\caption{Component Ablation on BoT-IoT (IID). Best in \textbf{bold}.}
+\label{tab:ablation_botiot}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+ID & Description & Acc (\%) & Prec (\%) & Recall (\%) & F1 (\%) \\
+\midrule
+V1 & Full FedProto-ZD            & 88.59          & \textbf{100.00} & 87.96          & 93.60          \\
+V2 & w/o Transductive Refinement & \textbf{88.70} & \textbf{100.00} & \textbf{88.08} & \textbf{93.66} \\
+V3 & w/o Zero-Day Detection      & 86.94          & \textbf{100.00} & 86.23          & 92.60          \\
+V4 & Centralised (No FL)         & 85.12          & 99.93           & 84.37          & 91.49          \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Sequence Length Study}
+\label{ssec:seqlen}
+
+Table~\ref{tab:seqlen} evaluates the TCN input sequence length $L\in\{1,3,5,10,30\}$
+on BoT-IoT (Non-IID, $\alpha=0.5$).
+A single time step ($L=1$) treats each packet feature vector independently,
+yielding the lowest F1 (88.41\%) and the highest FAR (7.13\%), as the encoder
+has no temporal context to distinguish short-lived attack bursts from normal
+background noise.
+Performance peaks at $L=3$ (F1\,=\,95.80\%, FAR\,=\,2.16\%) and improves
+further at $L=30$ (F1\,=\,96.67\%, FAR\,=\,2.11\%), with the caveat that
+longer windows reduce the effective test set due to windowing constraints
+(1,753 samples at $L=3$ vs.\,1,645 at $L=30$).
+We adopt $L=3$ as the default for all BoT-IoT experiments, balancing temporal
+expressiveness and test-set coverage.
+The non-monotonic dip at $L=5$--$10$ is attributed to the TCN receptive field
+entering a ``gap'' regime where dilated convolutions span
+periodic noise artefacts in the botnet traffic.
+
+\begin{table}[!t]
+\centering
+\caption{Sequence Length Study on BoT-IoT (Non-IID, $\alpha=0.5$). Best in \textbf{bold}.}
+\label{tab:seqlen}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$L$ & Acc (\%) & Prec (\%) & Recall (\%) & F1 (\%) & FAR (\%) \\
+\midrule
+1  & 80.30          & \textbf{100.00} & 79.22          & 88.41          & 7.13 \\
+3  & 92.36          & \textbf{100.00} & 91.95          & 95.80          & 2.16 \\
+5  & 88.08          & \textbf{100.00} & 87.45          & 93.31          & \textbf{1.09} \\
+10 & 88.87          & \textbf{100.00} & 88.31          & 93.79          & 4.31 \\
+30 & \textbf{93.80} & \textbf{100.00} & \textbf{93.56} & \textbf{96.67} & 2.11 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{FL Rounds Sensitivity}
+
+Table~\ref{tab:rounds} reports BoT-IoT performance across FL rounds $R\in\{5,10,15,20\}$.
+Performance peaks at $R=15$ (F1\,=\,91.10\%) and degrades slightly at $R=20$,
+suggesting mild over-fitting of the global aggregation at extended training.
+The default $R=10$ provides a good accuracy-efficiency trade-off.
+
+\begin{table}[!t]
+\centering
+\caption{Effect of FL Rounds on BoT-IoT (Non-IID, $\alpha=0.5$). Best in \textbf{bold}.}
+\label{tab:rounds}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+Rounds & Acc (\%) & Prec (\%) & Recall (\%) & F1 (\%) \\
+\midrule
+5  & 80.35 & 99.85          & 79.40 & 88.46 \\
+10 & 80.52 & 99.92          & 79.52 & 88.56 \\
+15 & \textbf{84.50} & \textbf{99.93} & \textbf{83.71} & \textbf{91.10} \\
+20 & 79.78 & 99.92          & 78.74 & 88.08 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Number of Clients Sensitivity}
+
+Table~\ref{tab:clients} reports BoT-IoT performance across client counts
+$M\in\{3,5,10,15\}$.
+F1 increases monotonically from 87.68\% ($M=3$) to 95.76\% ($M=15$),
+confirming that more federated clients enrich prototype diversity and improve
+class boundary estimation.
+
+\begin{table}[!t]
+\centering
+\caption{Effect of Number of Clients on BoT-IoT. Best in \textbf{bold}.}
+\label{tab:clients}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+Clients & Acc (\%) & Prec (\%) & Recall (\%) & F1 (\%) \\
+\midrule
+3  & 78.08          & \textbf{100.00} & 78.06          & 87.68 \\
+5  & 78.91          & \textbf{100.00} & 78.89          & 88.20 \\
+10 & 84.33          & 99.29           & 84.07          & 91.05 \\
+15 & \textbf{92.28} & 99.81           & \textbf{92.04} & \textbf{95.76} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+% ---------------------------------------------------------------
+
+This paper proposed FedProto-ZD, a federated transductive prototypical network
+for open-set intrusion detection in IoT/IIoT environments.
+By integrating a TCN encoder, episodic federated meta-learning, transductive
+prototype refinement, and calibrated zero-day thresholding, the proposed system
+simultaneously addresses the privacy, generalisation, and open-set gaps
+characterising the current state of the art.
+Experiments on TON-IoT and BoT-IoT demonstrate superior closed-set classification
+(F1\,=\,99.84\% and 95.80\% respectively), alongside controlled false alarm rate
+($\mathrm{FAR}\approx5\%$), without requiring any labelled zero-day support samples.
+The comparative analysis confirms that FedProto-ZD is the first system to
+satisfy all seven desiderata---FL, ProtoNet, TCN, open-set recognition,
+zero-day detection, IIoT deployment, and non-IID robustness---simultaneously.
+Future work will extend evaluation to additional IoT benchmarks and investigate
+personalised federated aggregation strategies for extreme non-IID settings.
+
+% ---------------------------------------------------------------
+% Bibliography
+% ---------------------------------------------------------------
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

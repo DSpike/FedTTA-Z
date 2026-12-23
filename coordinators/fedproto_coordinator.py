@@ -3,13 +3,15 @@ Federated Transductive Prototypical Network — Coordinator
 ==========================================================
 
 FedProtoClient  : local episodic training + local prototype computation
-FedProtoCoordinator : two-stage federated aggregation
-    Stage 1 — FedAvg on encoder weights
-    Stage 2 — prototype aggregation across clients (weighted mean per class)
+FedProtoCoordinator : aggregation driven by config.aggregation_method:
 
-Prototype aggregation is more robust than weight averaging alone in non-IID
-settings: each client contributes its own view of each class prototype, and
-the server computes a class-wise weighted mean.
+  - fedproto (default): Stage 1 — FedAvg on encoder weights;
+                        Stage 2 — prototype aggregation (class-wise weighted mean).
+  - fedavg            : Stage 1 — FedAvg on encoder weights only;
+                        no prototype aggregation (inference uses support-set prototypes).
+  - fedprox           : Stage 1 — FedAvg on encoder weights;
+                        local loss includes proximal term (mu/2)*||theta - theta_global||^2;
+                        Stage 2 — same prototype aggregation as fedproto.
 """
 
 import copy
@@ -59,12 +61,13 @@ class FedProtoClient:
         """Receive the global encoder from the server (deep copy)."""
         self.model = copy.deepcopy(global_model).to(self.device)
 
-    def train(self) -> Tuple[Dict, Dict[int, torch.Tensor], Dict[int, int]]:
+    def train(self) -> Tuple[Optional[Dict], Dict[int, torch.Tensor], Dict[int, int]]:
         """
         Run local episodic training for meta_epochs epochs.
 
         Returns:
-            state_dict       : updated encoder weights
+            state_dict       : updated encoder weights, or None if no valid
+                               episodes were created (client excluded from FedAvg)
             local_prototypes : {class_label: prototype_vector (D,)}
             class_counts     : {class_label: number of local samples}
                                used by server for weighted aggregation
@@ -74,6 +77,12 @@ class FedProtoClient:
         cfg    = self.config
         model  = self.model
         device = self.device
+
+        # FedProx: save global state at start of round for proximal term
+        use_fedprox = getattr(cfg, 'aggregation_method', 'fedproto') == 'fedprox'
+        if use_fedprox:
+            mu = getattr(cfg, 'fedprox_mu', 0.01)
+            global_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
         # ── AMP setup ─────────────────────────────────────────────────────────
         # BF16 on CUDA: no GradScaler needed (BF16 has the same exponent range
@@ -102,6 +111,15 @@ class FedProtoClient:
 
         model.train()
         total_loss, total_acc, total_eps = 0.0, 0.0, 0
+        total_valid_episodes = 0   # counts actually executed episodes across all epochs
+
+        # Episode creation requires Normal (label=0). If this client has no Normal
+        # (can happen with very skewed Dirichlet), skip training.
+        if 0 not in data_y.unique().tolist():
+            logger.warning(
+                f"Client {self.client_id}: Normal class (0) not in shard — skipping training."
+            )
+            return None, {}, {}
 
         # Dynamic n_way: use ALL available attack classes in this client's shard
         # (up to cfg.n_way), so every episode covers as many class pairs as possible.
@@ -137,6 +155,11 @@ class FedProtoClient:
                 seed          = cfg.seed + self.client_id + epoch,
             )
 
+            if not episodes:
+                continue   # no valid episodes this epoch — skip training step
+
+            total_valid_episodes += len(episodes)
+
             # Pre-transfer all episode tensors to GPU in one pass (avoids
             # per-episode PCIe round-trips inside the hot training loop)
             episodes_gpu = [
@@ -158,6 +181,14 @@ class FedProtoClient:
                     s_emb = model(sx)
                     q_emb = model(qx)
                     loss, acc = prototypical_loss(s_emb, sy, q_emb, qy)
+                    # FedProx: add proximal term (mu/2) * ||theta - theta_global||^2
+                    if use_fedprox:
+                        prox = sum(
+                            (p - global_state[k].to(device)).pow(2).sum()
+                            for k, p in model.named_parameters()
+                            if k in global_state
+                        )
+                        loss = loss + (mu / 2.0) * prox
 
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
@@ -180,11 +211,18 @@ class FedProtoClient:
                 f"| Loss {avg_loss:.4f} | Acc {avg_acc:.4f}"
             )
 
-        logger.info(
-            f"Client {self.client_id} training done | "
-            f"Avg Loss {total_loss/cfg.meta_epochs:.4f} | "
-            f"Avg Acc  {total_acc /cfg.meta_epochs:.4f}"
-        )
+        if total_valid_episodes == 0:
+            logger.warning(
+                f"Client {self.client_id}: 0 valid training episodes across all epochs — "
+                f"encoder weights will NOT be contributed to FedAvg this round."
+            )
+        else:
+            logger.info(
+                f"Client {self.client_id} training done | "
+                f"Avg Loss {total_loss/cfg.meta_epochs:.4f} | "
+                f"Avg Acc  {total_acc /cfg.meta_epochs:.4f} | "
+                f"Total episodes: {total_valid_episodes}"
+            )
 
         # ── Compute local prototypes (no gradient) ────────────────────────
         model.eval()
@@ -203,7 +241,12 @@ class FedProtoClient:
             local_prototypes[lbl] = proto
             class_counts[lbl]     = int(mask.sum().item())
 
-        return model.state_dict(), local_prototypes, class_counts
+        # Return None for state_dict if client produced no valid episodes
+        # so the coordinator excludes it from FedAvg weight aggregation.
+        # Local prototypes are still returned — they are computed from all
+        # local data and remain useful for Stage 2 prototype aggregation.
+        sd = model.state_dict() if total_valid_episodes > 0 else None
+        return sd, local_prototypes, class_counts
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -233,6 +276,7 @@ class FedProtoCoordinator:
             hidden_dim     = cfg.hidden_dim,
             embedding_dim  = cfg.embedding_dim,
             sequence_length= cfg.sequence_length,
+            encoder_type   = getattr(cfg, 'encoder_type', 'tcn'),
         ).to(self.device)
 
         # Global prototypes — populated after first round
@@ -324,24 +368,42 @@ class FedProtoCoordinator:
                 client.set_model(self.global_model)
                 sd, protos, counts = client.train()
 
-                state_dicts.append(sd)
+                if sd is not None:
+                    state_dicts.append(sd)
+                    client_sizes.append(int(client.data_y.shape[0]))
                 all_protos.append(protos)
                 all_counts.append(counts)
-                client_sizes.append(int(client.data_y.shape[0]))
 
             # ── Stage 1: FedAvg on encoder weights ──────────────────────────
-            avg_state_dict = self._fedavg_weights(state_dicts, client_sizes)
-            self.global_model.load_state_dict(avg_state_dict)
-            logger.info(f"\nRound {rnd}: encoder weights aggregated (FedAvg)")
+            if state_dicts:
+                avg_state_dict = self._fedavg_weights(state_dicts, client_sizes)
+                self.global_model.load_state_dict(avg_state_dict)
+                logger.info(
+                    f"\nRound {rnd}: encoder weights aggregated (FedAvg) "
+                    f"from {len(state_dicts)}/{len(self.clients)} active clients"
+                )
+            else:
+                logger.warning(
+                    f"\nRound {rnd}: no active clients contributed weights — "
+                    f"global model unchanged."
+                )
 
-            # ── Stage 2: prototype aggregation ──────────────────────────────
-            self.global_prototypes = self._aggregate_prototypes(
-                all_protos, all_counts
-            )
-            logger.info(
-                f"Round {rnd}: prototypes aggregated for classes "
-                f"{sorted(self.global_prototypes.keys())}"
-            )
+            # ── Stage 2: prototype aggregation (skipped when aggregation_method='fedavg') ─
+            agg_method = getattr(self.config, 'aggregation_method', 'fedproto')
+            if agg_method == 'fedproto':
+                self.global_prototypes = self._aggregate_prototypes(
+                    all_protos, all_counts
+                )
+                logger.info(
+                    f"Round {rnd}: prototypes aggregated (FedProto) for classes "
+                    f"{sorted(self.global_prototypes.keys())}"
+                )
+            else:
+                # FedAvg or FedProx: no prototype aggregation; inference uses support-set only
+                self.global_prototypes = {}
+                logger.info(
+                    f"Round {rnd}: encoder only ({agg_method}); no prototype aggregation"
+                )
 
             round_info = {
                 'round':        rnd,

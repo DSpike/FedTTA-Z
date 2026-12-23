@@ -1,0 +1,214 @@
+{
+  "ablation": "num_clients",
+  "num_clients": 3,
+  "config": {
+    "dataset": "toniot",
+    "n_way": 9,
+    "k_shot": 5,
+    "num_rounds": 10,
+    "num_clients": 3,
+    "meta_epochs": 15,
+    "dirichlet_alpha": 0.5,
+    "zero_day_attack": "mitm",
+    "trans_iterations": 3,
+    "tau_zd_used": 0.6587767601013184,
+    "tau_conf_used": 0.5508723258972168,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 20,
+    "sequence_length": 3,
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 38
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.3097456097602844,
+    "p25": 0.5205041766166687,
+    "p50": 0.5453420281410217,
+    "p65": 0.5508723258972168,
+    "p75": 0.5549695491790771,
+    "p95": 0.5592314600944519,
+    "mean": 0.5216118693351746,
+    "dist_p90": 0.1560082882642746,
+    "dist_p95": 0.6587767601013184,
+    "dist_mean": 0.07663360238075256
+  },
+  "results": {
+    "overall_accuracy": 0.9978099930967174,
+    "precision": 0.9984082893792329,
+    "recall": 0.9987199900096781,
+    "f1": 0.9985641153702085,
+    "mcc": 0.993951877017484,
+    "confusion_matrix": [
+      [
+        9927,
+        51
+      ],
+      [
+        41,
+        31990
+      ]
+    ],
+    "zero_day_detection_rate": 0.32367149758454106,
+    "zero_day_false_alarm": 0.06750873163963447,
+    "normal_accuracy": 0.9948887552615755,
+    "known_attack_recall": 0.9992144293614882,
+    "mean_confidence": 0.5233317017555237,
+    "n_zero_day_pred": 2889,
+    "n_test_samples": 42009
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 2,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 3,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 4,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 5,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 6,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 7,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 8,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 9,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 10,
+        "n_clients": 3,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      }
+    ]
+  }
+}

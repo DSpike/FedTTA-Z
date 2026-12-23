@@ -1,0 +1,194 @@
+{
+  "config": {
+    "n_way": 5,
+    "k_shot": 5,
+    "num_rounds": 10,
+    "num_clients": 5,
+    "meta_epochs": 10,
+    "dirichlet_alpha": 0.5,
+    "zero_day_attack": "Analysis",
+    "trans_iterations": 10,
+    "zero_day_thresh": 0.5,
+    "input_dim": 42
+  },
+  "results": {
+    "overall_accuracy": 0.9092745638200184,
+    "precision": 0.8683821354628808,
+    "recall": 0.9835845896147404,
+    "f1": 0.9224002513352183,
+    "mcc": 0.8233989214746344,
+    "confusion_matrix": [
+      [
+        2015,
+        445
+      ],
+      [
+        49,
+        2936
+      ]
+    ],
+    "zero_day_detection_rate": 1.0,
+    "zero_day_false_alarm": 0.43592592592592594,
+    "zero_day_precision": 0.018757815756565235,
+    "zero_day_f1": 0.036824877250409165,
+    "normal_accuracy": 0.8191056910569106,
+    "known_attack_recall": 0.9833333333333333,
+    "mean_confidence": 0.4250871241092682,
+    "n_zero_day_pred": 2399,
+    "n_test_samples": 5445
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 2,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 3,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 4,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 5,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 6,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 7,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 8,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 9,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 10,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      }
+    ]
+  }
+}

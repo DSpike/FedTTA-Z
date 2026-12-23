@@ -1,0 +1,117 @@
+{
+  "ablation": "aggregation_method",
+  "study_type": "baseline_comparison",
+  "aggregation_method": "fedprox",
+  "train_time_s": 407.82,
+  "config": {
+    "dataset": "botiot",
+    "n_way": 3,
+    "k_shot": 5,
+    "num_rounds": 10,
+    "num_clients": 5,
+    "meta_epochs": 15,
+    "dirichlet_alpha": 0.5,
+    "zero_day_attack": "Reconnaissance",
+    "trans_iterations": 3,
+    "tau_zd_used": 0.21264801919460297,
+    "tau_conf_used": 0.9072816371917725,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 5,
+    "sequence_length": 1,
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 10,
+    "aggregation_method": "fedprox",
+    "fedprox_mu": 0.01
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.8886318206787109,
+    "p25": 0.9013307690620422,
+    "p50": 0.9067316651344299,
+    "p65": 0.9072816371917725,
+    "p75": 0.9078724384307861,
+    "p95": 0.9161348342895508,
+    "mean": 0.9012797474861145,
+    "dist_p90": 0.16155321896076202,
+    "dist_p95": 0.21264801919460297,
+    "dist_mean": 0.10714036971330643
+  },
+  "results": {
+    "overall_accuracy": 0.7744508582215772,
+    "precision": 0.999985892443993,
+    "recall": 0.7742375917511359,
+    "f1": 0.8727498830308552,
+    "confusion_matrix": [
+      [
+        90,
+        1
+      ],
+      [
+        20669,
+        70883
+      ]
+    ],
+    "zero_day_detection_rate": 0.14158670209261984,
+    "zero_day_false_alarm": 0.0766488413547237,
+    "normal_accuracy": 0.989010989010989,
+    "known_attack_recall": 0.997872340425532,
+    "mean_confidence": 0.8922048211097717,
+    "n_zero_day_pred": 12939,
+    "n_test_samples": 91643
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 2,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 3,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 4,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 5,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 6,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 7,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 8,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 9,
+        "n_clients": 5,
+        "proto_classes": []
+      },
+      {
+        "round": 10,
+        "n_clients": 5,
+        "proto_classes": []
+      }
+    ]
+  }
+}

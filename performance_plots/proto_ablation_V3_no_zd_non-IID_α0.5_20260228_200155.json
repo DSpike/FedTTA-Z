@@ -1,0 +1,219 @@
+{
+  "ablation": "component",
+  "variant_id": "V3_no_zd",
+  "variant_name": "w/o Zero-Day Detection",
+  "distribution_label": "non-IID (\u03b1=0.5)",
+  "alpha_display": "0.5",
+  "config": {
+    "dataset": "toniot",
+    "n_way": 9,
+    "k_shot": 5,
+    "num_rounds": 10,
+    "num_clients": 5,
+    "meta_epochs": 15,
+    "dirichlet_alpha": 0.5,
+    "zero_day_attack": "mitm",
+    "trans_iterations": 3,
+    "tau_zd_used": Infinity,
+    "tau_conf_used": 0.5429450273513794,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 20,
+    "sequence_length": 3,
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 38,
+    "data_distribution": "non_iid",
+    "zero_day_detection": false
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.5396058559417725,
+    "p25": 0.5411103963851929,
+    "p50": 0.5428088903427124,
+    "p65": 0.5429450273513794,
+    "p75": 0.5433809161186218,
+    "p95": 0.5446433424949646,
+    "mean": 0.5416572093963623,
+    "dist_p90": 0.03553265333175659,
+    "dist_p95": 0.03586291894316673,
+    "dist_mean": 0.02481343410909176
+  },
+  "results": {
+    "overall_accuracy": 0.9974529267537908,
+    "precision": 0.9982830742336267,
+    "recall": 0.9983765726952015,
+    "f1": 0.9983298212752673,
+    "mcc": 0.992967238513223,
+    "confusion_matrix": [
+      [
+        9923,
+        55
+      ],
+      [
+        52,
+        31979
+      ]
+    ],
+    "zero_day_detection_rate": 0.0,
+    "zero_day_false_alarm": 0.0,
+    "normal_accuracy": 0.9944878733213068,
+    "known_attack_recall": 0.9989630467571644,
+    "mean_confidence": 0.541009783744812,
+    "n_zero_day_pred": 0,
+    "n_test_samples": 42009
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 2,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 3,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 4,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 5,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 6,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 7,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 8,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 9,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      {
+        "round": 10,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          9
+        ]
+      }
+    ]
+  }
+}

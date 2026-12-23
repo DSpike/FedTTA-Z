@@ -1,0 +1,157 @@
+{
+  "ablation": "component",
+  "variant_id": "V1_full",
+  "variant_name": "Full FedProto (proposed)",
+  "distribution_label": "non-IID (\u03b1=10.0)",
+  "alpha_display": "10.0",
+  "config": {
+    "dataset": "botiot",
+    "n_way": 3,
+    "k_shot": 5,
+    "num_rounds": 10,
+    "num_clients": 5,
+    "meta_epochs": 15,
+    "dirichlet_alpha": 10.0,
+    "zero_day_attack": "Reconnaissance",
+    "trans_iterations": 3,
+    "tau_zd_used": 0.46978822350502014,
+    "tau_conf_used": 0.9027735590934753,
+    "calibrated": true,
+    "calibrate_target_fpr": 0.05,
+    "inference_k_shot": 5,
+    "sequence_length": 1,
+    "n_episodes": 100,
+    "learning_rate": 0.001,
+    "input_dim": 10,
+    "data_distribution": "non_iid"
+  },
+  "calib_confidence_percentiles": {
+    "p05": 0.7970167994499207,
+    "p25": 0.8945006132125854,
+    "p50": 0.9016978740692139,
+    "p65": 0.9027735590934753,
+    "p75": 0.904319703578949,
+    "p95": 0.9215949773788452,
+    "mean": 0.8886942267417908,
+    "dist_p90": 0.2549183666706085,
+    "dist_p95": 0.46978822350502014,
+    "dist_mean": 0.1480596661567688
+  },
+  "results": {
+    "overall_accuracy": 0.8500851788756388,
+    "precision": 1.0,
+    "recall": 0.8419161676646707,
+    "f1": 0.9141742522756827,
+    "confusion_matrix": [
+      [
+        91,
+        0
+      ],
+      [
+        264,
+        1406
+      ]
+    ],
+    "zero_day_detection_rate": 0.0075,
+    "zero_day_false_alarm": 0.05169340463458111,
+    "normal_accuracy": 1.0,
+    "known_attack_recall": 0.997872340425532,
+    "mean_confidence": 0.8992166519165039,
+    "n_zero_day_pred": 38,
+    "n_test_samples": 1761
+  },
+  "history": {
+    "rounds": [
+      {
+        "round": 1,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 2,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 3,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 4,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 5,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 6,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 7,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 8,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 9,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "round": 10,
+        "n_clients": 5,
+        "proto_classes": [
+          0,
+          1,
+          2
+        ]
+      }
+    ]
+  }
+}
