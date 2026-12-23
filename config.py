@@ -287,6 +287,12 @@ class SystemConfig:
     max_overfitting_rounds: int = 5  # Stop if overfitting detected for N consecutive rounds
     recent_rounds: int = 10  # Number of recent rounds to consider for analysis
     
+    # === INDEPENDENT RUNS FOR REPORTING (PPOMAML / META-LEARNING) ===
+    # Report mean ± 95% CI over N independent runs with different support-set samples (different seeds).
+    # N=5 is standard; N=10 is more defensible for "similar experimental protocol" in this domain.
+    n_independent_runs: int = 5  # Number of runs with different random seeds for mean ± 95% CI
+    base_seed: int = 42  # First seed; runs use base_seed, base_seed+1, ..., base_seed+N-1
+    
     # === PERFORMANCE THRESHOLDS ===
     default_threshold: float = 0.5  # Default classification threshold
     participation_excellent: float = 0.95  # Excellent participation threshold

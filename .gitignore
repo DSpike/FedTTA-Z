@@ -114,3 +114,11 @@ Thumbs.db
 config_backups/
 *.log
 enhanced_blockchain_federated_system_state.json
+
+# Stray Windows device-name file
+nul
+
+# Dataset CSVs in the project root (up to 1.5 GB each)
+/CICIDS2017_*.csv
+/CICIOT23*.csv
+/KDDT*.csv

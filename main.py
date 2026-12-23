@@ -3960,10 +3960,13 @@ class BlockchainFederatedIncentiveSystem:
         except Exception as e:
             logger.error(f"Failed to save system state: {str(e)}")
     
-    def generate_performance_visualizations(self) -> Dict[str, str]:
+    def generate_performance_visualizations(self, run_id: Optional[int] = None) -> Dict[str, str]:
         """
         Generate comprehensive performance visualizations (MINIMAL VERSION TO AVOID HANGING)
         
+        Args:
+            run_id: If set (e.g. 0..N-1 for N independent runs), metrics JSON is saved as
+                    performance_metrics_run_{run_id}.json for later aggregation (mean ± 95% CI).
         Returns:
             plot_paths: Dictionary with paths to generated plots
         """
@@ -4349,15 +4352,23 @@ class BlockchainFederatedIncentiveSystem:
                         if base_model_check.get('zero_day_only', {}).get('num_samples', 0) > 0:
                             base_results_for_zeroday = base_model_check
                             logger.info("🔍 Using base_model (has zero-day data) for zero-day plot")
+                    # Fallback for adapted: use adapted_model if it has zero_day_only (e.g. from JSON reload)
+                    if adapted_results_for_zeroday is None and 'adapted_model' in evaluation_results:
+                        adapted_model_check = evaluation_results['adapted_model']
+                        if isinstance(adapted_model_check, dict) and adapted_model_check.get('zero_day_only'):
+                            adapted_results_for_zeroday = adapted_model_check
+                            logger.info("🔍 Using adapted_model (has zero-day data) for zero-day plot")
+                    # Use empty dict for TTT when missing so plot still generates with Base vs TTT (TTT shown as zeros)
+                    ttt_results_for_plot = adapted_results_for_zeroday if adapted_results_for_zeroday else {}
                     
-                    if base_results_for_zeroday and adapted_results_for_zeroday:
+                    if base_results_for_zeroday:
                         base_zeroday_samples = base_results_for_zeroday.get('zero_day_only', {}).get('num_samples', 0)
-                        adapted_zeroday_samples = adapted_results_for_zeroday.get('zero_day_only', {}).get('num_samples', 0)
+                        adapted_zeroday_samples = ttt_results_for_plot.get('zero_day_only', {}).get('num_samples', 0) if ttt_results_for_plot else 0
                         logger.info(f"🔍 Plot 3: Generating zero-day comparison plot (base: {base_zeroday_samples} samples, adapted: {adapted_zeroday_samples} samples)")
                         
                         try:
                             zero_day_plot_path = self.visualizer.plot_zero_day_performance_comparison(
-                                base_results_for_zeroday, adapted_results_for_zeroday
+                                base_results_for_zeroday, ttt_results_for_plot
                             )
                             if zero_day_plot_path:
                                 plot_paths['zero_day_performance_comparison'] = zero_day_plot_path
@@ -4369,11 +4380,7 @@ class BlockchainFederatedIncentiveSystem:
                             logger.error(f"❌ Zero-day plot generation failed: {str(e)}")
                             logger.error(f"Traceback: {traceback.format_exc()}")
                     else:
-                        logger.warning("⚠️ Zero-day specific metrics not found - skipping zero-day comparison plot")
-                        if base_results_for_zeroday is None:
-                            logger.warning(f"   base_results_for_zeroday is None")
-                        if adapted_results_for_zeroday is None:
-                            logger.warning(f"   adapted_results_for_zeroday is None")
+                        logger.warning("⚠️ No base zero-day metrics - skipping zero-day comparison plot")
                         logger.warning(f"   Available evaluation_results keys: {list(evaluation_results.keys()) if evaluation_results else 'None'}")
                 else:
                     logger.warning("⚠️ evaluation_results not available - skipping zero-day comparison plot")
@@ -4457,9 +4464,10 @@ class BlockchainFederatedIncentiveSystem:
                 logger.error(f"Traceback: {traceback.format_exc()}")
             
             try:
-                # Save metrics to JSON
+                # Save metrics to JSON (per-run filename when run_id set for N independent runs)
+                metrics_filename = f"performance_metrics_run_{run_id}.json" if run_id is not None else None
                 plot_paths['metrics_json'] = self.visualizer.save_metrics_to_json(
-                    system_data)
+                    system_data, filename=metrics_filename)
                 logger.info("✅ Metrics JSON saved")
             except Exception as e:
                 import traceback
@@ -9448,6 +9456,30 @@ def main():
     for key, value in config.to_dict().items():
         logger.info(f"   {key}: {value}")
     
+    # Optional: run-id and seed for N independent runs (e.g. --run-id 0 .. 4 for mean ± 95% CI)
+    run_id = None
+    seed_override = None
+    for i, arg in enumerate(sys.argv):
+        if arg == '--run-id' and i + 1 < len(sys.argv):
+            try:
+                run_id = int(sys.argv[i + 1])
+            except ValueError:
+                pass
+        if arg == '--seed' and i + 1 < len(sys.argv):
+            try:
+                seed_override = int(sys.argv[i + 1])
+            except ValueError:
+                pass
+    if run_id is not None:
+        base_seed = getattr(config, 'base_seed', 42)
+        seed = seed_override if seed_override is not None else (base_seed + run_id)
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+        logger.info(f"📌 Independent run {run_id + 1} (seed={seed})")
+    
     # Initialize enhanced system with centralized config
     system = BlockchainFederatedIncentiveSystem(config)
     
@@ -9871,7 +9903,7 @@ def main():
         
         # Generate performance visualizations
         try:
-            plot_paths = system.generate_performance_visualizations()
+            plot_paths = system.generate_performance_visualizations(run_id=run_id)
             logger.info(f"✅ Generated {len(plot_paths)} plots: {list(plot_paths.keys())}")
         except Exception as e:
             import traceback
